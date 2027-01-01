@@ -11,6 +11,7 @@ from src.domain.alocador import (
     identificar_meses_descobertos,
     mapear_meses_habituais,
     simular_aporte,
+    sugerir_carteira_12_meses,
 )
 from src.domain.models import (
     ZERO,
@@ -19,11 +20,13 @@ from src.domain.models import (
     PosicaoCarteira,
     ProventoEvento,
     SetorBESST,
+    SugestaoCarteira12Meses,
     quantize_6,
 )
 from src.domain.valuation import avaliar_ativo
 from src.repository.ativos_repo import (
     AtivoRecord,
+    atualizar_ativo,
     carregar_ativo_dados,
     listar_ativos,
     obter_ativo_por_ticker,
@@ -102,6 +105,7 @@ def avaliar_ativo_por_ticker(
 def listar_radar_ativos(
     data_ref: date | None = None,
     apenas_monitorados: bool = True,
+    incluir_estatais: bool = True,
 ) -> list[tuple[AtivoRecord, AvaliacaoAtivo]]:
     ref = _data_ref_ou_hoje(data_ref)
     params = carregar_parametros_globais()
@@ -110,7 +114,10 @@ def listar_radar_ativos(
     tickers_carteira = {pos.ticker for pos in posicoes}
 
     resultado: list[tuple[AtivoRecord, AvaliacaoAtivo]] = []
-    for ativo in listar_ativos(apenas_monitorados=apenas_monitorados):
+    for ativo in listar_ativos(
+        apenas_monitorados=apenas_monitorados,
+        incluir_estatais=incluir_estatais,
+    ):
         dados = carregar_ativo_dados(ativo, em_carteira=ativo.ticker in tickers_carteira)
         avaliacao = avaliar_ativo(ativo=dados, taxa_ntnb=taxa_ntnb, params=params, data_ref=ref)
         resultado.append((ativo, avaliacao))
@@ -266,3 +273,51 @@ def executar_simulacao_aporte(
         meses_habituais_por_ticker=meses_por_ticker,
         params=params,
     )
+
+
+def obter_sugestao_carteira_12m(data_ref: date | None = None) -> SugestaoCarteira12Meses:
+    ref = _data_ref_ou_hoje(data_ref)
+    params = carregar_parametros_globais()
+    taxa_ntnb = _obter_taxa_ntnb()
+    posicoes = calcular_posicoes_atuais()
+    tickers_carteira = {pos.ticker for pos in posicoes}
+    provs_por_ticker = _agrupar_proventos_dominio_por_ticker()
+
+    ativos = listar_ativos(apenas_monitorados=True, incluir_estatais=True)
+    avaliacoes: list[AvaliacaoAtivo] = []
+    estatais: set[str] = set()
+    cnpjs: dict[str, str | None] = {}
+    meses_por_ticker: dict[str, tuple[int, ...]] = {}
+
+    for ativo in ativos:
+        if ativo.eh_estatal:
+            estatais.add(ativo.ticker)
+        cnpjs[ativo.ticker] = ativo.cnpj
+        dados = carregar_ativo_dados(ativo, em_carteira=ativo.ticker in tickers_carteira)
+        avaliacoes.append(
+            avaliar_ativo(ativo=dados, taxa_ntnb=taxa_ntnb, params=params, data_ref=ref)
+        )
+        meses_por_ticker[ativo.ticker] = mapear_meses_habituais(
+            provs_por_ticker.get(ativo.ticker, ()), ref.year
+        )
+
+    return sugerir_carteira_12_meses(
+        avaliacoes=avaliacoes,
+        meses_habituais_por_ticker=meses_por_ticker,
+        params=params,
+        estatais_tickers=estatais,
+        cnpj_por_ticker=cnpjs,
+    )
+
+
+def aplicar_pesos_sugeridos(data_ref: date | None = None) -> SugestaoCarteira12Meses:
+    sugestao = obter_sugestao_carteira_12m(data_ref=data_ref)
+    if not sugestao.itens:
+        return sugestao
+
+    pesos_novos = {item.ticker: item.peso_sugerido for item in sugestao.itens}
+    for ativo in listar_ativos(apenas_monitorados=False, incluir_estatais=True):
+        novo_peso = pesos_novos.get(ativo.ticker, ZERO)
+        if ativo.peso_alvo != novo_peso:
+            atualizar_ativo(ativo.ticker, peso_alvo=novo_peso)
+    return sugestao

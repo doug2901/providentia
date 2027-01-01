@@ -10,6 +10,7 @@ from src.domain.alocador import (
     identificar_meses_descobertos,
     mapear_meses_habituais,
     simular_aporte,
+    sugerir_carteira_12_meses,
 )
 from src.domain.models import (
     AvaliacaoAtivo,
@@ -269,3 +270,120 @@ def test_rn27_rateio_igualitario_no_mesmo_setor_com_scores_identicos() -> None:
     assert alocacoes["BBAS3"].quantidade_comprar == 100
     assert plano.valor_em_acoes == Decimal("4000.000000")
     assert plano.valor_caixa_selic == Decimal("6000.000000")
+
+
+def test_rn35_reserva_vaga_cobertura_no_aporte_mensal() -> None:
+    # Carteira vazia (meses 1..12 descobertos).
+    # A e B têm MS=30% e 0 meses habituais; C tem MS=10% e cobre 3 meses.
+    # Mesmo com score menor, C deve entrar em 1 das 2 vagas para avançar nos 12 meses!
+    avaliacoes = (
+        _avaliacao_fake(
+            "ALFA3", SetorBESST.ENERGIA, EstadoAtivo.APROVADO_APORTE, Decimal("21"), Decimal("30")
+        ),
+        _avaliacao_fake(
+            "BETA3", SetorBESST.TELECOM, EstadoAtivo.APROVADO_APORTE, Decimal("21"), Decimal("30")
+        ),
+        _avaliacao_fake(
+            "GAMA3", SetorBESST.SEGUROS, EstadoAtivo.APROVADO_APORTE, Decimal("27"), Decimal("30")
+        ),
+    )
+    meses = {"ALFA3": (), "BETA3": (), "GAMA3": (1, 2, 3)}
+    plano = simular_aporte(
+        valor_disponivel=Decimal("3000.00"),
+        avaliacoes=avaliacoes,
+        posicoes=(),
+        pesos_alvo={"ALFA3": Decimal("0.15"), "BETA3": Decimal("0.15"), "GAMA3": Decimal("0.15")},
+        meses_habituais_por_ticker=meses,
+        params=PARAMS,
+    )
+    tickers_escolhidos = {it.ticker for it in plano.itens}
+    assert "GAMA3" in tickers_escolhidos
+
+
+def test_rn34_e_rn35_sugestao_carteira_12_meses_sem_estatais_e_sem_duplicar_cnpj() -> None:
+    avaliacoes = (
+        # Estatal deve ser ignorada mesmo tendo 12 meses e MS enorme
+        _avaliacao_fake(
+            "BBAS3", SetorBESST.BANCOS, EstadoAtivo.APROVADO_APORTE, Decimal("15"), Decimal("30")
+        ),
+        # Duas classes do mesmo CNPJ (ITUB3 e ITUB4): deve escolher só 1!
+        _avaliacao_fake(
+            "ITUB4", SetorBESST.BANCOS, EstadoAtivo.AGUARDAR_PRECO, Decimal("39"), Decimal("30")
+        ),
+        _avaliacao_fake(
+            "ITUB3", SetorBESST.BANCOS, EstadoAtivo.AGUARDAR_PRECO, Decimal("44"), Decimal("30")
+        ),
+        _avaliacao_fake(
+            "BBDC4", SetorBESST.BANCOS, EstadoAtivo.APROVADO_APORTE, Decimal("14"), Decimal("20")
+        ),
+        _avaliacao_fake(
+            "TAEE11", SetorBESST.ENERGIA, EstadoAtivo.APROVADO_APORTE, Decimal("39"), Decimal("45")
+        ),
+        _avaliacao_fake(
+            "PSSA3", SetorBESST.SEGUROS, EstadoAtivo.APROVADO_APORTE, Decimal("40"), Decimal("45")
+        ),
+        _avaliacao_fake(
+            "TIMS3", SetorBESST.TELECOM, EstadoAtivo.APROVADO_APORTE, Decimal("21"), Decimal("25")
+        ),
+    )
+    meses = {
+        "BBAS3": tuple(range(1, 13)),
+        "ITUB4": tuple(range(1, 13)),
+        "ITUB3": tuple(range(1, 13)),
+        "BBDC4": tuple(range(1, 13)),
+        "TAEE11": (5, 8, 11),
+        "PSSA3": (3, 6, 9, 12),
+        "TIMS3": (3, 4, 6, 9, 12),
+    }
+    cnpjs = {
+        "BBAS3": "00.000.000/0001-91",
+        "ITUB4": "60.872.504/0001-23",
+        "ITUB3": "60.872.504/0001-23",
+        "BBDC4": "60.746.948/0001-12",
+        "TAEE11": "07.859.971/0001-30",
+        "PSSA3": "02.149.205/0001-69",
+        "TIMS3": "02.421.421/0001-11",
+    }
+    sug = sugerir_carteira_12_meses(
+        avaliacoes=avaliacoes,
+        meses_habituais_por_ticker=meses,
+        params=PARAMS,
+        estatais_tickers={"BBAS3"},
+        cnpj_por_ticker=cnpjs,
+    )
+    tickers = [it.ticker for it in sug.itens]
+    assert "BBAS3" not in tickers
+    assert not ({"ITUB3", "ITUB4"}.issubset(set(tickers)))
+    assert sug.tem_ancora_mensal is True
+    assert len(sug.meses_cobertos) == 12
+    assert sug.meses_descobertos == ()
+    assert sum((it.peso_sugerido for it in sug.itens), start=Decimal("0")) == Decimal("1.000000")
+    assert all(it.peso_sugerido <= PARAMS.peso_max_ativo for it in sug.itens)
+    assert sug.peso_reserva_selic == Decimal("0.000000")
+
+
+def test_rn35_peso_reserva_selic_com_menos_de_5_elegiveis() -> None:
+    avaliacoes = (
+        _avaliacao_fake(
+            "ITUB4", SetorBESST.BANCOS, EstadoAtivo.APROVADO_APORTE, Decimal("30"), Decimal("35")
+        ),
+        _avaliacao_fake(
+            "PSSA3", SetorBESST.SEGUROS, EstadoAtivo.APROVADO_APORTE, Decimal("40"), Decimal("45")
+        ),
+        _avaliacao_fake(
+            "VIVT3", SetorBESST.TELECOM, EstadoAtivo.APROVADO_APORTE, Decimal("30"), Decimal("35")
+        ),
+    )
+    meses = {
+        "ITUB4": tuple(range(1, 13)),
+        "PSSA3": (3, 6, 9, 12),
+        "VIVT3": (4, 8, 12),
+    }
+    sug = sugerir_carteira_12_meses(
+        avaliacoes=avaliacoes,
+        meses_habituais_por_ticker=meses,
+        params=PARAMS,
+    )
+    assert len(sug.itens) == 3
+    assert all(it.peso_sugerido == Decimal("0.200000") for it in sug.itens)
+    assert sug.peso_reserva_selic == Decimal("0.400000")

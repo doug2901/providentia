@@ -178,19 +178,23 @@ def test_parser_brapi_fallback_yfinance_e_circuit_breaker() -> None:
 def test_parser_cvm_zip_dre_con() -> None:
     dre_csv = "\n".join(
         [
-            "CNPJ_CIA;ORDEM_EXERC;CD_CONTA;DT_FIM_EXERC;VL_CONTA;ESCALA_MOEDA",
-            "60.872.504/0001-23;ÚLTIMO;3.11;2025-12-31;35000000,00;MIL",
-            "60.872.504/0001-23;PENÚLTIMO;3.11;2024-12-31;30000000,00;MIL",
-            "60.872.504/0001-23;ÚLTIMO;3.01;2025-12-31;99999999,00;MIL",
-            "11.111.111/0001-11;ÚLTIMO;3.11;2025-12-31;500,00;MIL",
+            "CNPJ_CIA;ORDEM_EXERC;CD_CONTA;DS_CONTA;DT_FIM_EXERC;VL_CONTA;ESCALA_MOEDA",
+            "60.872.504/0001-23;ÚLTIMO;3.09;Lucro/Prejuízo Consolidado;2025-12-31;45849000,00;MIL",
+            "07.859.971/0001-30;ÚLTIMO;3.11;Lucro/Prejuízo Consolidado;2025-12-31;1579863,00;MIL",
+            "07.859.971/0001-30;PENÚLTIMO;3.11;Lucro Consolidado;2024-12-31;1400000,00;MIL",
+            "07.859.971/0001-30;ÚLTIMO;3.01;Receita Líquida;2025-12-31;99999999,00;MIL",
+            "11.111.111/0001-11;ÚLTIMO;3.11;Lucro/Prejuízo Consolidado;2025-12-31;500,00;MIL",
         ]
     )
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("dfp_cia_aberta_DRE_con_2025.csv", dre_csv.encode("latin-1"))
 
-    parsed = parse_cvm_zip_balancos(buf.getvalue(), {"60872504000123"})
-    assert parsed == {("60872504000123", 2025): Decimal("35000000000.000000")}
+    parsed = parse_cvm_zip_balancos(buf.getvalue(), {"60872504000123", "07859971000130"})
+    assert parsed == {
+        ("60872504000123", 2025): Decimal("45849000000.000000"),
+        ("07859971000130", 2025): Decimal("1579863000.000000"),
+    }
 
 
 def test_parsers_setoriais_bcb_susep_e_statusinvest() -> None:

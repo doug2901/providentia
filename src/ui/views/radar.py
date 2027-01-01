@@ -9,7 +9,14 @@ import pandas as pd
 import streamlit as st
 
 from src.ui.api_client import ApiError, ProvidentiaApiClient
-from src.ui.formatting import badge_estado, badge_nivel, fmt_brl, fmt_pct, to_decimal
+from src.ui.formatting import (
+    NOMES_MESES,
+    badge_estado,
+    badge_nivel,
+    fmt_brl,
+    fmt_pct,
+    to_decimal,
+)
 
 SETORES_BESST = ["BANCOS", "ENERGIA", "SANEAMENTO", "SEGUROS", "TELECOM"]
 ESTADOS = [
@@ -26,6 +33,7 @@ def _render_cards_resumo(
     ntnb: dict[str, Any] | None,
     yield_piso: Decimal,
     spread: Decimal,
+    yield_maximo: Decimal,
 ) -> None:
     contagem = {estado: 0 for estado in ESTADOS}
     for ativo in ativos:
@@ -34,6 +42,8 @@ def _render_cards_resumo(
 
     taxa_ntnb = to_decimal(ntnb["taxa_real_anual"]) if ntnb else None
     yield_alvo = max(yield_piso, taxa_ntnb + spread) if taxa_ntnb is not None else yield_piso
+    if yield_maximo > Decimal("0"):
+        yield_alvo = min(yield_alvo, yield_maximo)
 
     cols = st.columns(6)
     cols[0].metric("Ativos Monitorados", len(ativos))
@@ -205,15 +215,84 @@ def _render_cadastro_edicao(client: ProvidentiaApiClient, ativos: list[dict[str,
                         st.error(f"Falha ao atualizar ativo: {exc.detail}")
 
 
+def _render_sugestao_12m(client: ProvidentiaApiClient) -> None:
+    st.subheader("🎯 Carteira Barsi 12 Meses Sugerida (100% Privada — RN-34 / RN-35)")
+    try:
+        sug = client.obter_sugestao_carteira_12m()
+    except ApiError as exc:
+        st.warning(f"Não foi possível calcular sugestão de carteira 12m: {exc.detail}")
+        return
+
+    itens = sug.get("itens") or []
+    if not itens:
+        st.info("Ainda não há ativos privados elegíveis suficientes para sugerir a carteira.")
+        return
+
+    cobertos = sug.get("meses_cobertos") or []
+    descobertos = sug.get("meses_descobertos") or []
+    tem_ancora = bool(sug.get("tem_ancora_mensal"))
+
+    s1, s2, s3, s4 = st.columns(4)
+    s1.metric("Empresas Sugeridas", len(itens))
+    s2.metric("Cobertura Anual", f"{len(cobertos)}/12 meses")
+    s3.metric(
+        "Âncora Mensal",
+        "Ativa ✅" if tem_ancora else "Ausente ⚠️",
+    )
+    s4.metric(
+        "Meses Descobertos",
+        ", ".join(NOMES_MESES[m - 1] for m in descobertos) if descobertos else "Nenhum 🎉",
+    )
+
+    df_sug = pd.DataFrame(
+        [
+            {
+                "Ticker": it["ticker"],
+                "Setor": it["setor_besst"],
+                "Papel": it["papel"],
+                "Estado": badge_estado(it["estado"]),
+                "Preço Atual": fmt_brl(it["preco_atual"]),
+                "Preço-Teto": fmt_brl(it["preco_teto"]),
+                "MS": fmt_pct(it["margem_seguranca"]),
+                "Peso Sugerido": fmt_pct(it["peso_sugerido"]),
+                "Meses Pag.": ", ".join(NOMES_MESES[m - 1] for m in it["meses_habituais"]) or "—",
+            }
+            for it in itens
+        ]
+    )
+    st.dataframe(df_sug, use_container_width=True, hide_index=True)
+
+    peso_reserva = to_decimal(sug.get("peso_reserva_selic")) or Decimal("0")
+    if peso_reserva > Decimal("0"):
+        st.info(
+            f"Reserva complementar em Tesouro Selic / Caixa de Oportunidade: "
+            f"**{fmt_pct(peso_reserva)}** (preserva o teto máximo de 20% por ativo da RN-27 "
+            "enquanto houver menos de 5 empresas privadas elegíveis)."
+        )
+
+    if st.button("⚡ Aplicar Pesos-Alvo Sugeridos", key="btn_aplicar_pesos_12m"):
+        try:
+            client.aplicar_pesos_sugeridos()
+            st.success("Pesos-alvo da carteira 12 meses aplicados com sucesso!")
+            st.rerun()
+        except ApiError as exc:
+            st.error(f"Erro ao aplicar pesos sugeridos: {exc.detail}")
+
+
 def render(client: ProvidentiaApiClient) -> None:
     st.title("📡 Radar BESST")
     st.caption(
-        "Visão consolidada da Máquina de 4 Estados, Preço-Teto dinâmico e Margem de Segurança"
+        "Visão consolidada da Máquina de 4 Estados, Preço-Teto dinâmico e exclusão de estatais"
     )
 
-    incluir_inativos = st.toggle("Incluir ativos não monitorados", value=False)
+    t1, t2 = st.columns(2)
+    ocultar_estatais = t1.toggle("Ocultar empresas estatais (RN-34)", value=True)
+    incluir_inativos = t2.toggle("Incluir ativos não monitorados", value=False)
     try:
-        ativos = client.listar_ativos(apenas_monitorados=not incluir_inativos)
+        ativos = client.listar_ativos(
+            apenas_monitorados=not incluir_inativos,
+            incluir_estatais=not ocultar_estatais,
+        )
         ntnb = client.obter_ntnb()
         configs = {c["chave"]: c for c in client.listar_configuracoes()}
     except ApiError as exc:
@@ -224,13 +303,18 @@ def render(client: ProvidentiaApiClient) -> None:
         "0.06"
     )
     spread = to_decimal(configs.get("spread_risco_equity", {}).get("valor_numerico")) or Decimal(
-        "0.02"
+        "0.01"
     )
+    yield_maximo = to_decimal(
+        configs.get("yield_alvo_maximo", {}).get("valor_numerico")
+    ) or Decimal("0.08")
 
-    _render_cards_resumo(ativos, ntnb, yield_piso, spread)
+    _render_cards_resumo(ativos, ntnb, yield_piso, spread, yield_maximo)
+    st.divider()
+    _render_sugestao_12m(client)
 
     if not ativos:
-        st.info("Nenhum ativo cadastrado. Use o cadastro abaixo ou rode o seed_demo em Operação.")
+        st.info("Nenhum ativo cadastrado. Use a aba Operação ETL para sincronizar a B3.")
         _render_cadastro_edicao(client, ativos)
         return
 
@@ -251,6 +335,7 @@ def render(client: ProvidentiaApiClient) -> None:
                 "Estado": badge_estado(a["estado"]),
                 "Ticker": a["ticker"],
                 "Empresa": a["nome"],
+                "Controle": "🏛️ Estatal (RN-34)" if a.get("eh_estatal") else "Privada",
                 "Setor": a["setor_besst"],
                 "Preço Atual": fmt_brl(a["preco_atual"]),
                 "Preço-Teto": fmt_brl(a["preco_teto"]),
@@ -260,7 +345,7 @@ def render(client: ProvidentiaApiClient) -> None:
                 "Dias s/ Rev.": (
                     str(a["dias_sem_auditoria"])
                     if a["dias_sem_auditoria"] is not None
-                    else "Nunca"
+                    else "Auto"
                 ),
             }
             for a in filtrados

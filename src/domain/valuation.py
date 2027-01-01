@@ -193,10 +193,11 @@ def calcular_valuation(
     trava_lpa_aplicada = dpa_base > teto_sustentavel
     dpa_proj = teto_sustentavel if trava_lpa_aplicada else dpa_base
 
-    # RN-14: Yield Alvo ancorado na NTN-B
-    yield_alvo = quantize_6(
-        max(params.yield_piso_barsi, taxa_ntnb + params.spread_risco_equity)
-    )
+    # RN-14: Yield Alvo ancorado na NTN-B (com piso Barsi e teto calibrado)
+    yield_bruto = max(params.yield_piso_barsi, taxa_ntnb + params.spread_risco_equity)
+    if params.yield_alvo_maximo > ZERO:
+        yield_bruto = min(yield_bruto, params.yield_alvo_maximo)
+    yield_alvo = quantize_6(yield_bruto)
 
     # RN-15: Preço-Teto e Margem de Segurança
     preco_teto = quantize_6(dpa_proj / yield_alvo)

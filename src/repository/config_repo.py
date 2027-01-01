@@ -95,6 +95,7 @@ def carregar_parametros_globais() -> ParametrosGlobais:
         aliquota_ir_jcp=mapa.get("aliquota_ir_jcp", defaults.aliquota_ir_jcp),
         yield_piso_barsi=mapa.get("yield_piso_barsi", defaults.yield_piso_barsi),
         spread_risco_equity=mapa.get("spread_risco_equity", defaults.spread_risco_equity),
+        yield_alvo_maximo=mapa.get("yield_alvo_maximo", defaults.yield_alvo_maximo),
         adtv_minimo=mapa.get("adtv_minimo", defaults.adtv_minimo),
         tag_along_minimo=mapa.get("tag_along_minimo", defaults.tag_along_minimo),
         dias_max_auditoria=int(

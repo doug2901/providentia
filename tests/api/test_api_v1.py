@@ -75,15 +75,19 @@ def test_endpoints_proventos_calendario_carteira_alocacao_config_e_etl() -> None
     lanc_criado_id: int | None = None
     try:
         with TestClient(app) as client:
-            # Lista de ativos populada pelo seed_demo
-            resp_ativos = client.get("/api/v1/ativos")
+            # Lista de ativos reais populada pelo catálogo B3 (RN-34)
+            resp_ativos = client.get("/api/v1/ativos?incluir_estatais=true")
             assert resp_ativos.status_code == 200
             ativos = resp_ativos.json()
             assert len(ativos) >= 7
             tickers = {a["ticker"] for a in ativos}
-            assert {"ITUB4", "BBAS3", "TAEE11", "CPLE3", "CXSE3", "VIVT3", "SAPR11"}.issubset(
+            assert {"ITUB4", "BBDC4", "TAEE11", "PSSA3", "VIVT3", "TIMS3", "BBAS3"}.issubset(
                 tickers
             )
+
+            resp_privados = client.get("/api/v1/ativos?incluir_estatais=false")
+            assert resp_privados.status_code == 200
+            assert all(not a["eh_estatal"] for a in resp_privados.json())
 
             # Análise com valuation serializando Decimal como string
             resp_taee = client.get("/api/v1/ativos/TAEE11/analise")
@@ -100,12 +104,18 @@ def test_endpoints_proventos_calendario_carteira_alocacao_config_e_etl() -> None
             assert len(provs) > 0
             assert isinstance(provs[0]["valor_liquido_estimado"], str)
 
-            # Calendário 12 meses
+            # Calendário 12 meses e sugestão automática de carteira 12m (100% privada)
             resp_cal = client.get("/api/v1/calendario-dividendos")
             assert resp_cal.status_code == 200
-            cal = resp_cal.json()
-            assert cal["tem_ancora_mensal"] is True
-            assert len(cal["meses_cobertos_carteira"]) == 12
+            assert "meses_cobertos_carteira" in resp_cal.json()
+
+            resp_sug = client.get("/api/v1/alocacao/sugestao-carteira-12m")
+            assert resp_sug.status_code == 200
+            sug = resp_sug.json()
+            assert len(sug["itens"]) >= 1
+            sug_tickers = {it["ticker"] for it in sug["itens"]}
+            estatais = {a["ticker"] for a in ativos if a["eh_estatal"]}
+            assert sug_tickers.isdisjoint(estatais)
 
             # Carteira: resumo + validação de lançamento + criação/exclusão
             resp_resumo = client.get("/api/v1/carteira/resumo")

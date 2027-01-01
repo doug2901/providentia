@@ -1,18 +1,51 @@
-"""Endpoint de simulação de aporte mensal (Estágio 3)."""
+"""Endpoints de simulação de aporte mensal e carteira 12m sugerida (Estágio 3)."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Query
 
 from src.api.schemas import (
     CandidatoScoreResponse,
     ItemAporteResponse,
+    ItemSugestaoCarteiraResponse,
     PlanoAporteResponse,
     SimulacaoAporteRequest,
+    SugestaoCarteira12MesesResponse,
 )
-from src.services.motor_service import executar_simulacao_aporte
+from src.domain.models import SugestaoCarteira12Meses
+from src.services.motor_service import (
+    aplicar_pesos_sugeridos,
+    executar_simulacao_aporte,
+    obter_sugestao_carteira_12m,
+)
 
 router = APIRouter(prefix="/api/v1/alocacao", tags=["Alocação Mensal"])
+
+
+def _to_sugestao_response(sug: SugestaoCarteira12Meses) -> SugestaoCarteira12MesesResponse:
+    return SugestaoCarteira12MesesResponse(
+        itens=[
+            ItemSugestaoCarteiraResponse(
+                ticker=it.ticker,
+                setor_besst=it.setor_besst,
+                estado=it.estado,
+                preco_atual=it.preco_atual,
+                preco_teto=it.preco_teto,
+                margem_seguranca=it.margem_seguranca,
+                meses_habituais=list(it.meses_habituais),
+                peso_sugerido=it.peso_sugerido,
+                papel=it.papel,
+            )
+            for it in sug.itens
+        ],
+        meses_cobertos=list(sug.meses_cobertos),
+        meses_descobertos=list(sug.meses_descobertos),
+        tem_ancora_mensal=sug.tem_ancora_mensal,
+        peso_reserva_selic=sug.peso_reserva_selic,
+    )
 
 
 @router.post("/simular", response_model=PlanoAporteResponse)
@@ -56,3 +89,17 @@ def post_simular_aporte(payload: SimulacaoAporteRequest) -> PlanoAporteResponse:
         ],
         motivo=plano.motivo,
     )
+
+
+@router.get("/sugestao-carteira-12m", response_model=SugestaoCarteira12MesesResponse)
+def get_sugestao_carteira_12m(
+    data_referencia: Annotated[date | None, Query()] = None,
+) -> SugestaoCarteira12MesesResponse:
+    return _to_sugestao_response(obter_sugestao_carteira_12m(data_ref=data_referencia))
+
+
+@router.post("/aplicar-pesos-sugeridos", response_model=SugestaoCarteira12MesesResponse)
+def post_aplicar_pesos_sugeridos(
+    data_referencia: Annotated[date | None, Query()] = None,
+) -> SugestaoCarteira12MesesResponse:
+    return _to_sugestao_response(aplicar_pesos_sugeridos(data_ref=data_referencia))

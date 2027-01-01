@@ -5,7 +5,7 @@ Sistema de análise e gestão de carteira previdenciária (**Metodologia Barsi /
 O projeto opera **100% em containers Docker** (nada precisa ser instalado na máquina local) e mantém precisão financeira absoluta com `Decimal` no Python e `NUMERIC(18,6)` no PostgreSQL.
 
 **Documentação de referência:**
-- Regras de negócio (`RN-01` a `RN-33`): [docs/01-regras-negocio.md](docs/01-regras-negocio.md)
+- Regras de negócio (`RN-01` a `RN-35`): [docs/01-regras-negocio.md](docs/01-regras-negocio.md)
 - Arquitetura técnica (SDD): [docs/02-sdd-arquitetura.md](docs/02-sdd-arquitetura.md)
 - Decisões arquiteturais (ADRs): [ADR-001 (Flyway)](docs/adr/001-flyway-vs-alembic.md) · [ADR-002 (psycopg v3)](docs/adr/002-psycopg-v3-vs-orm.md) · [ADR-003 (Docker/K8s, FastAPI & Streamlit)](docs/adr/003-docker-compose-k8s-fastapi-streamlit.md)
 
@@ -33,10 +33,10 @@ Nenhuma instalação local de Python, PostgreSQL ou Flyway é necessária.
    docker compose up -d --build
    ```
 
-3. *(Opcional)* Popule uma base inicial idempotente com os 7 ativos BESST de referência (`ITUB4`, `BBAS3`, `TAEE11`, `CPLE3`, `CXSE3`, `VIVT3`, `SAPR11`), NTN-B e lançamentos de exemplo:
+3. Popule a base com **dados 100% reais** da B3 (catálogo automático BESST de 29 tickers — excluindo estatais pela `RN-34` — com NTN-B do Tesouro Direto, 10 anos de balanços da CVM e cotações/proventos/fundamentos do Yahoo Finance):
 
    ```bash
-   docker compose run --rm etl --job seed_demo
+   docker compose run --rm etl --job sync_real
    ```
 
 4. Acesse no navegador:
@@ -52,17 +52,20 @@ Nenhuma instalação local de Python, PostgreSQL ou Flyway é necessária.
 Você pode atualizar os dados pela aba **Auditoria & Operação → Operação ETL** no Streamlit ou diretamente via CLI em container:
 
 ```bash
-# Atualiza taxa NTN-B (Tesouro Direto) + cotações/ADTV/proventos (brapi.dev com fallback yfinance)
+# Sincroniza o catálogo BESST + Tesouro Direto + CVM (10 anos) + Yahoo Finance
+docker compose run --rm etl --job sync_real
+
+# Atualiza taxa NTN-B (Tesouro Direto) + cotações/ADTV/proventos/indicadores (Yahoo Finance)
 docker compose run --rm etl --job diario
 
-# Atualiza balanços anuais (CVM DFP) + indicadores complementares (StatusInvest)
+# Atualiza balanços anuais (CVM DFP) + indicadores complementares
 docker compose run --rm etl --job fundamentalista
 
 # Executa todos os coletores (ntnb, mercado, cvm e setorial)
 docker compose run --rm etl --job all
 ```
 
-Jobs individuais disponíveis em `--job`: `health`, `seed_demo`, `ntnb`, `mercado`, `cvm`, `setorial`, `diario`, `fundamentalista`, `all`.
+Jobs individuais disponíveis em `--job`: `health`, `seed_demo`, `sync_real`, `reset_e_sync_real`, `ntnb`, `mercado`, `cvm`, `setorial`, `diario`, `fundamentalista`, `all`.
 
 > Falhas em um ticker ou scraper secundário não interrompem os demais coletores; o resultado fica registrado em **Auditoria & Operação → Operação ETL** (`SUCESSO`, `PARCIAL` ou `ERRO`).
 

@@ -45,7 +45,7 @@ def test_manifestos_k8s_existem_e_cumprem_requisitos_plataforma() -> None:
     cronjob_yaml = (K8S_DIR / "07-etl-cronjob.yaml").read_text(encoding="utf-8")
     assert "kind: CronJob" in cronjob_yaml
     assert 'args: ["--job", "diario"]' in cronjob_yaml
-    assert 'args: ["--job", "fundamentalista"]' in cronjob_yaml
+    assert 'args: ["--job", "sync_real"]' in cronjob_yaml
 
     secret_yaml = (K8S_DIR / "02-secret.example.yaml").read_text(encoding="utf-8")
     assert "CHANGE_ME_STRONG_PASSWORD" in secret_yaml

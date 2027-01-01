@@ -5,7 +5,7 @@
 | **Projeto** | Providentia (Análise Previdenciária — Metodologia Barsi) |
 | **Status** | Aprovado (v1.1 — Especificação Completa para Implementação) |
 | **Autor** | Douglas Noronha |
-| **Referência de Domínio** | `docs/01-regras-negocio.md` (`RN-01` a `RN-33`) |
+| **Referência de Domínio** | `docs/01-regras-negocio.md` (`RN-01` a `RN-35`) |
 | **ADRs Relacionadas** | `ADR-001` (Flyway), `ADR-002` (`psycopg` v3), `ADR-003` (Docker Compose + K8s / FastAPI + Streamlit) |
 
 ---
@@ -67,7 +67,9 @@ Providentia/
 ├── db/
 │   └── migration/
 │       ├── V1__initial_schema.sql
-│       └── V2__seed_configuracoes.sql
+│       ├── V2__seed_configuracoes.sql
+│       ├── V3__estatais_e_multi_ticker_cnpj.sql
+│       └── V4__calibrar_yield_alvo.sql
 ├── src/
 │   ├── config.py                  # Settings 12-Factor (pydantic-settings)
 │   ├── domain/
@@ -86,7 +88,8 @@ Providentia/
 │   │   └── motor_service.py       # Orquestração entre repositórios e motor de domínio
 │   ├── etl/
 │   │   ├── runner.py              # Orquestrador CLI/CronJob com isolamento de falhas
-│   │   ├── seed_demo.py           # Carga inicial BESST idempotente (RN-32)
+│   │   ├── universe_b3.py         # Catálogo automático BESST B3 (privadas + flag estatal)
+│   │   ├── seed_demo.py           # Carga inicial opcional (apenas testes/demo)
 │   │   └── collectors/
 │   │       ├── base.py            # Protocolo de coletor + retry/circuit breakers
 │   │       ├── cvm.py             # DFP/ITR (Dados Abertos CVM)
@@ -234,7 +237,8 @@ erDiagram
    - *Seed inicial (`V2__seed_configuracoes.sql`):*
      - `aliquota_ir_jcp = 0.175000` (parametrizável conforme legislação vigente — `RN-06`)
      - `yield_piso_barsi = 0.060000` (`RN-14`)
-     - `spread_risco_equity = 0.020000` (`RN-14`)
+     - `spread_risco_equity = 0.010000` (calibrado via `V4__calibrar_yield_alvo.sql` — `RN-14`)
+     - `yield_alvo_maximo = 0.080000` (teto máximo do Yield Alvo — `V4__calibrar_yield_alvo.sql`, `RN-14`)
      - `adtv_minimo = 5000000.000000` (`RN-04`)
      - `tag_along_minimo = 0.800000` (`RN-05`)
      - `dias_max_auditoria = 100` (`RN-26`)
@@ -350,7 +354,7 @@ Pipeline determinístico para um ativo na data de referência `data_ref`:
 6. **Média ponderada (`RN-12`):** pesos $w = [1, 2, 3, 4, 5]$ do ano mais antigo ao mais recente ($\sum w = 15$).
 7. **Trava de sustentabilidade (`RN-13`):** $DPA_{proj} = \max\left(0,\; \min(DPA_{base},\; 1.10 \cdot LPA_{12m})\right)$.
 8. **Yield Alvo e Preço-Teto (`RN-14`, `RN-15`):**
-   - $Y_{alvo} = \max(\text{yield\_piso\_barsi},\; r_{NTNB} + \text{spread\_risco\_equity})$
+   - $Y_{alvo} = \min\left(\max(\text{yield\_piso\_barsi},\; r_{NTNB} + \text{spread\_risco\_equity}),\; \text{yield\_alvo\_maximo}\right)$
    - $P_{teto} = \frac{DPA_{proj}}{Y_{alvo}}$ e $\text{MS} = \frac{P_{teto} - P_{atual}}{P_{teto}}$ (se $P_{teto} = 0$, $\text{MS} = -1$).
 
 ### 5.3. Estágio 3 — Calendário 12 Meses e Alocador Mensal (`alocador.py`)
@@ -415,12 +419,14 @@ O ETL segue uma arquitetura de **coletores independentes com fallback e rastreab
 | | `GET /api/v1/carteira/lancamentos` | Extrato paginado do livro de lançamentos. |
 | | `POST /api/v1/carteira/lancamentos` | Registra compra, venda, evento corporativo, provento creditado ou movimentação no Caixa Selic. |
 | | `DELETE /api/v1/carteira/lancamentos/{id}` | Estorna lançamento incorreto. |
-| **Alocação Mensal** | `POST /api/v1/alocacao/simular` | Recebe `aporte_novo` (e flags para somar `dividendos_mes_anterior` / `usar_caixa_selic`); retorna recomendação (até 2 ativos com quantidade inteira e scores $S_i$, ou 100% Tesouro Selic). |
+| **Alocação Mensal** | `POST /api/v1/alocacao/simular` | Recebe `aporte_novo` (e flags para somar `dividendos_mes_anterior` / `usar_caixa_selic`); retorna recomendação (até 2 ativos com quantidade inteira e scores $S_i$, ou 100% Tesouro Selic) priorizando cobertura dos 12 meses (`RN-35`). |
+| | `GET /api/v1/alocacao/sugestao-carteira-12m` | Retorna carteira BESST 100% privada sugerida automaticamente (6 a 8 emissores únicos) cobrindo os 12 meses (`RN-34`, `RN-35`). |
+| | `POST /api/v1/alocacao/aplicar-pesos-sugeridos` | Aplica os pesos-alvo da carteira sugerida diretamente na tabela `ativo`. |
 | **Configurações & ETL** | `GET /api/v1/configuracoes` | Lista parâmetros globais. |
 | | `PUT /api/v1/configuracoes/{chave}` | Atualiza parâmetro global (ex.: `aliquota_ir_jcp`, `piso_mensal_dividendos`). |
 | | `GET /api/v1/macro/ntnb` | Retorna a última taxa real da NTN-B registrada. |
 | | `PUT /api/v1/macro/ntnb` | Atualiza manualmente a taxa real da NTN-B (`RN-14`). |
-| | `POST /api/v1/etl/executar` | Dispara execução sob demanda de um ou todos os coletores (`health`, `seed_demo`, `diario`, `ntnb`, `mercado`, `cvm`, `setorial`, `fundamentalista`, `all`). |
+| | `POST /api/v1/etl/executar` | Dispara execução sob demanda de um ou todos os coletores (`health`, `seed_demo`, `sync_real`, `diario`, `ntnb`, `mercado`, `cvm`, `setorial`, `fundamentalista`, `all`). |
 | | `GET /api/v1/etl/status` | Histórico das últimas execuções ETL e status por fonte (`SUCESSO`/`PARCIAL`/`ERRO`). |
 
 ---

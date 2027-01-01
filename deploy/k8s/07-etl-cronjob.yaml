@@ -71,7 +71,7 @@ spec:
             - name: etl
               image: providentia-etl:latest
               imagePullPolicy: IfNotPresent
-              args: ["--job", "fundamentalista"]
+              args: ["--job", "sync_real"]
               envFrom:
                 - configMapRef:
                     name: providentia-config

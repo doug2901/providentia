@@ -62,11 +62,19 @@ class ProvidentiaApiClient:
 
     # --- Ativos & Motor ---
 
-    def listar_ativos(self, *, apenas_monitorados: bool = True) -> list[dict[str, Any]]:
+    def listar_ativos(
+        self,
+        *,
+        apenas_monitorados: bool = True,
+        incluir_estatais: bool = True,
+    ) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = self._request(
             "GET",
             "/api/v1/ativos",
-            params={"apenas_monitorados": apenas_monitorados},
+            params={
+                "apenas_monitorados": apenas_monitorados,
+                "incluir_estatais": incluir_estatais,
+            },
         )
         return result
 
@@ -155,6 +163,18 @@ class ProvidentiaApiClient:
     def simular_aporte(self, payload: dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any] = self._request(
             "POST", "/api/v1/alocacao/simular", json=payload
+        )
+        return result
+
+    def obter_sugestao_carteira_12m(self) -> dict[str, Any]:
+        result: dict[str, Any] = self._request(
+            "GET", "/api/v1/alocacao/sugestao-carteira-12m"
+        )
+        return result
+
+    def aplicar_pesos_sugeridos(self) -> dict[str, Any]:
+        result: dict[str, Any] = self._request(
+            "POST", "/api/v1/alocacao/aplicar-pesos-sugeridos"
         )
         return result
 

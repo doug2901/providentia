@@ -28,6 +28,7 @@ Nenhum ativo pode ser comprado ou mantido sem revisão se violar os critérios b
 | **RN-03: Consistência de Proventos** | Pagamento de dividendos ou JCP ininterrupto nos **últimos 5 anos** fechados. | Garantir cultura de distribuição ao acionista minoritário. |
 | **RN-04: Liquidez Mínima** | Volume médio diário negociado (ADTV 21d) $\ge \text{R\$ 5.000.000,00}$. | Garantir facilidade de entrada e eventual saída sem *spread* excessivo. |
 | **RN-05: Governança (Tag Along)** | Preferência por ações ordinárias (ON) ou Units/PN com *Tag Along* mínimo de 80% e histórico respeitoso com minoritários. | Proteção contra fechamento de capital ou troca de controle desfavorável. |
+| **RN-34: Exclusão de Estatais** | `eh_estatal = FALSE` obrigatório. Empresas sob controle estatal direto ou indireto (ex.: `BBAS3`, `BRSR6`, `CMIG4`, `SAPR11`, `CSMG3`, `BBSE3`, `CXSE3`) são inelegíveis. | Eliminar risco político, interferência em dividendos/tarifas e alocação de capital não orientada ao acionista minoritário. |
 
 ---
 
@@ -60,9 +61,11 @@ $$DPA_{base} = \frac{\sum_{t=1}^{5} w_t \cdot D_{ajustado, t}}{\sum_{t=1}^{5} w_
 
 $$DPA_{proj} = \min\left(DPA_{base},\; LPA_{12m} \cdot 1.10\right)$$
 
-*   **RN-14 (Yield Alvo Ancorado na NTN-B):** O retorno mínimo exigido ($Y_{alvo}$) é o maior valor entre o piso clássico de Barsi ($6\%$) e a taxa real do Tesouro IPCA+ longo ($r_{NTNB}$) acrescida de um prêmio de risco de *equity* ($\text{Spread}_{risco} = 2,0\%$):
+*   **RN-14 (Yield Alvo Ancorado na NTN-B com Teto Calibrado):** O retorno mínimo exigido ($Y_{alvo}$) acompanha a taxa real do Tesouro IPCA+ longo ($r_{NTNB}$) acrescida de um prêmio de risco de *equity* ($\text{Spread}_{risco} = 1,0\%$), respeitando o piso clássico de Barsi ($6\%$) e o teto máximo calibrado ($8\%$):
 
-$$Y_{alvo} = \max\left(0.06,\; r_{NTNB} + 0.02\right)$$
+$$Y_{alvo} = \min\left(\max\left(0.06,\; r_{NTNB} + 0.01\right),\; 0.08\right)$$
+
+Os parâmetros `yield_piso_barsi`, `spread_risco_equity` e `yield_alvo_maximo` são configuráveis na tabela `configuracao_global`.
 
 *   **RN-15 (Preço-Teto e Margem de Segurança):**
 
@@ -78,12 +81,12 @@ Cada ativo é validado por um motor específico do seu setor. A violação de um
 
 ### 4.1. Bancos
 *   **Indicadores Monitorados:** ROE, Índice de Basileia, Inadimplência (> 90 dias / PDD sobre carteira) e P/VP.
-*   **RN-16 (Sinal Verde):** $\text{ROE} \ge 15\%$, $\text{Basileia} \ge 13,0\%$, $\text{P/VP} \le 1,5x$ (ou abaixo da sua média histórica de 5 anos) e PDD estável/decrescente.
+*   **RN-16 (Sinal Verde):** $\text{ROE} \ge 14\%$, $\text{Basileia} \ge 13,0\%$ (quando disponível) e ($\text{P/VP} \le 1,5x$ **ou** abaixo da sua média histórica de 5 anos **ou** relação rentabilidade/preço $\text{ROE} / \text{P/VP} \ge 10\%$) e PDD estável/decrescente.
 *   **RN-17 (Gatilho Vermelho — Quarentena):** $\text{ROE} < 10\%$ por 2 trimestres consecutivos; $\text{Basileia} < 11,5\%$; ou salto abrupto na inadimplência comprometendo o lucro recorrente.
 
 ### 4.2. Energia Elétrica
 *   **Indicadores Monitorados:** Segmento (prioridade: Transmissão > Geração Hídrica > Distribuição), Dívida Líquida / EBITDA, Margem EBITDA e Prazo Médio das Concessões.
-*   **RN-18 (Sinal Verde):** $\text{Dívida Líquida / EBITDA} \le 3,0x$ (tolerância até $3,5x$ exclusivamente para transmissoras puras com RAP previsível); $\text{Margem EBITDA} \ge 60\%$ (transmissão) ou $\ge 35\%$ (integradas); vencimento médio das concessões $> 8$ anos.
+*   **RN-18 (Sinal Verde):** $\text{Dívida Líquida / EBITDA} \le 3,5x$ (tolerância até $3,8x$ exclusivamente para transmissoras puras com RAP previsível); $\text{Margem EBITDA} \ge 55\%$ (transmissão) ou $\ge 35\%$ (geração/integradas); vencimento médio das concessões $> 8$ anos.
 *   **RN-19 (Gatilho Vermelho — Quarentena):** $\text{Dívida Líquida / EBITDA} > 4,0x$; vencimento de concessões relevantes em $< 4$ anos sem plano de renovação; ou pagamento de dividendos via aumento de dívida.
 
 ### 4.3. Saneamento
@@ -124,9 +127,10 @@ Para mitigar os riscos de atraso contábil e viés humano na operação individu
 ### 6.1. Mapeamento Dinâmico do Calendário (12 Meses)
 *   **RN-30:** O sistema classifica os meses de pagamento de cada ativo com base na **Data de Pagamento (crédito em conta)**, e não na Data-Com.
 *   **RN-31:** Um mês $m \in \{1..12\}$ é considerado "mês pagador habitual" de um ativo se houve crédito de proventos naquele mês em **pelo menos 2 dos últimos 3 anos**.
-*   **RN-32 (Estrutura Base Recomendada para Cobertura Total):** A carteira inicial deve conter obrigatoriamente:
-    *   *Âncora Mensal:* Pelo menos 1 banco pagador mensal (ex.: `ITUB4` ou `BBDC4`) para garantir pingos de caixa em todos os 12 meses.
-    *   *Aceleradores Trimestrais/Semestrais:* Ativos descasados de Bancos (`BBAS3`, `ITSA4`), Energia (`TAEE11`, `CPLE3`), Seguros (`CXSE3`), Telecom (`VIVT3`) e Saneamento (`SAPR11`) para gerar volume nos demais meses.
+*   **RN-32 (Estrutura Base Recomendada para Cobertura Total — 100% Privada):** A carteira inicial deve conter obrigatoriamente (respeitando `RN-34`):
+    *   *Âncora Mensal:* Pelo menos 1 banco privado pagador mensal (ex.: `ITUB4`/`ITUB3` ou `BBDC4`/`BBDC3`) para garantir pingos de caixa em todos os 12 meses.
+    *   *Aceleradores Trimestrais/Semestrais:* Ativos privados descasados de Bancos (`ITSA4`, `SANB11`, `ABCB4`), Energia (`TAEE11`, `ISAE4`, `EGIE3`, `ALUP11`), Seguros (`PSSA3`), Telecom (`VIVT3`, `TIMS3`) e Saneamento (`SBSP3`) para gerar volume nos demais meses.
+*   **RN-35 (Prioridade de Cobertura dos 12 Meses e Carteira Sugerida):** Enquanto houver meses descobertos na carteira (`|M_desc| > 0`), o alocador aplica bônus adicional à âncora mensal quando ausente e reserva pelo menos 1 vaga do aporte mensal ao candidato aprovado de maior cobertura/score (`Cobertura_i > 0`). O motor também gera automaticamente uma sugestão de carteira BESST 100% privada (6 a 8 emissores únicos, sem duplicar ON/PN do mesmo CNPJ) cobrindo os 12 meses do ano. Quando menos de 5 ativos privados elegíveis forem encontrados, o teto de 20% por ativo (`RN-27`) é preservado e o saldo complementar até 100% é explicitado em `peso_reserva_selic` (Caixa de Oportunidade / Tesouro Selic).
 
 ### 6.2. Fórmula de Priorização do Aporte Mensal
 O valor disponível para aporte no mês ($V_{aporte}$) corresponde à soma do **aporte novo do salário/renda** + **dividendos recebidos no mês anterior**.

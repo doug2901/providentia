@@ -13,17 +13,20 @@ from src.domain.models import (
     CandidatoScore,
     EstadoAtivo,
     ItemAporte,
+    ItemSugestaoCarteira,
     ParametrosGlobais,
     PlanoAporte,
     PosicaoCarteira,
     ProventoEvento,
     SetorBESST,
+    SugestaoCarteira12Meses,
     quantize_6,
 )
 
 PESO_MS = Decimal("0.60")
 PESO_GAP = Decimal("0.40")
 BONUS_COBERTURA = Decimal("0.30")
+BONUS_ANCORA_MENSAL = Decimal("0.25")
 TETO_MS_NORM = Decimal("0.30")
 TETO_GAP_NORM = Decimal("0.15")
 
@@ -168,7 +171,10 @@ def simular_aporte(
         cobertura = calcular_cobertura(meses_hab, meses_descobertos)
 
         base = PESO_MS * ms_norm + PESO_GAP * gap_norm
-        score = quantize_6(base * (ONE + BONUS_COBERTURA * cobertura))
+        multiplicador = ONE + BONUS_COBERTURA * cobertura
+        if meses_descobertos and len(set(meses_hab)) == 12:
+            multiplicador += BONUS_ANCORA_MENSAL
+        score = quantize_6(base * multiplicador)
 
         scores_calculados.append(
             (
@@ -224,8 +230,20 @@ def simular_aporte(
             ),
         )
 
-    # RN-33: No máximo N ativos no mês (padrão 2)
-    selecionados = elegiveis_com_folga[: params.max_ativos_aporte_mes]
+    # RN-33 e RN-35: No máximo N ativos no mês (padrão 2), reservando 1 vaga para cobertura
+    # de meses descobertos enquanto a carteira não cobrir os 12 meses.
+    selecionados = list(elegiveis_com_folga[: params.max_ativos_aporte_mes])
+    if (
+        meses_descobertos
+        and selecionados
+        and all(cand.cobertura == ZERO for cand, _, _ in selecionados)
+    ):
+        melhor_cobertura = next(
+            (item for item in elegiveis_com_folga if item[0].cobertura > ZERO),
+            None,
+        )
+        if melhor_cobertura is not None:
+            selecionados[-1] = melhor_cobertura
 
     # Alocação proporcional ao score com respeito iterativo aos tetos de ativo e setor
     alocado_brl: dict[str, Decimal] = {cand.ticker: ZERO for cand, _, _ in selecionados}
@@ -347,4 +365,160 @@ def simular_aporte(
         meses_descobertos=meses_descobertos,
         scores=todos_scores,
         motivo=motivo,
+    )
+
+
+def _chave_emissor(ticker: str, cnpj_por_ticker: Mapping[str, str | None]) -> str:
+    cnpj = cnpj_por_ticker.get(ticker)
+    if cnpj:
+        digitos = "".join(ch for ch in cnpj if ch.isdigit())
+        if len(digitos) >= 8:
+            return digitos[:8]
+    return ticker[:4]
+
+
+def sugerir_carteira_12_meses(
+    avaliacoes: Sequence[AvaliacaoAtivo],
+    meses_habituais_por_ticker: Mapping[str, Sequence[int]],
+    params: ParametrosGlobais,
+    *,
+    estatais_tickers: set[str] | None = None,
+    cnpj_por_ticker: Mapping[str, str | None] | None = None,
+    max_ativos: int = 8,
+    max_por_setor: int = 2,
+) -> SugestaoCarteira12Meses:
+    """RN-34 e RN-35: Seleciona carteira BESST 100% privada cobrindo os 12 meses."""
+    estatais = estatais_tickers or set()
+    cnpjs = cnpj_por_ticker or {}
+
+    elegiveis: list[tuple[AvaliacaoAtivo, tuple[int, ...], int]] = []
+    for av in avaliacoes:
+        if av.ticker in estatais:
+            continue
+        if av.valuation is None or av.qualidade.quarentena or not av.qualidade.elegivel_camada1:
+            continue
+        if av.estado not in (EstadoAtivo.APROVADO_APORTE, EstadoAtivo.AGUARDAR_PRECO):
+            continue
+        prioridade_estado = 0 if av.estado == EstadoAtivo.APROVADO_APORTE else 1
+        meses_hab = tuple(sorted(set(meses_habituais_por_ticker.get(av.ticker, ()))))
+        elegiveis.append((av, meses_hab, prioridade_estado))
+
+    if not elegiveis:
+        return SugestaoCarteira12Meses(
+            itens=(),
+            meses_cobertos=(),
+            meses_descobertos=tuple(range(1, 13)),
+            tem_ancora_mensal=False,
+            peso_reserva_selic=quantize_6(ONE),
+        )
+
+    escolhidos: list[tuple[AvaliacaoAtivo, tuple[int, ...], str]] = []
+    emissores_usados: set[str] = set()
+    contagem_setor: dict[SetorBESST, int] = defaultdict(int)
+    meses_cobertos: set[int] = set()
+
+    def _ms(av: AvaliacaoAtivo) -> Decimal:
+        assert av.valuation is not None
+        return av.valuation.margem_seguranca
+
+    # 1) Escolhe 1 âncora mensal (12 meses habituais), priorizando APROVADO_APORTE e maior MS
+    ancoras = [
+        item for item in elegiveis if len(item[1]) == 12
+    ]
+    ancoras.sort(key=lambda item: (item[2], -_ms(item[0]), item[0].ticker))
+    if ancoras:
+        av_anc, m_anc, _ = ancoras[0]
+        escolhidos.append((av_anc, m_anc, "Âncora Mensal (12/12)"))
+        emissores_usados.add(_chave_emissor(av_anc.ticker, cnpjs))
+        contagem_setor[av_anc.setor_besst] += 1
+        meses_cobertos.update(m_anc)
+
+    # 2) Seleção gulosa: prioriza cobrir meses faltantes, novos setores BESST, APROVADO_APORTE e MS
+    while len(escolhidos) < max_ativos:
+        restantes = [
+            item
+            for item in elegiveis
+            if _chave_emissor(item[0].ticker, cnpjs) not in emissores_usados
+            and contagem_setor[item[0].setor_besst] < max_por_setor
+        ]
+        if not restantes:
+            break
+
+        faltantes = set(range(1, 13)) - meses_cobertos
+        if faltantes:
+            restantes.sort(
+                key=lambda item: (
+                    -len(set(item[1]) & faltantes),
+                    item[2],
+                    1 if contagem_setor[item[0].setor_besst] > 0 else 0,
+                    -_ms(item[0]),
+                    item[0].ticker,
+                )
+            )
+            av_sel, m_sel, prio = restantes[0]
+            if not (set(m_sel) & faltantes):
+                faltantes = set()
+
+        if not faltantes:
+            # Depois dos 12 meses cobertos, prioriza APROVADO_APORTE e diversificação setorial
+            restantes.sort(
+                key=lambda item: (
+                    item[2],
+                    1 if contagem_setor[item[0].setor_besst] > 0 else 0,
+                    -len(item[1]),
+                    -_ms(item[0]),
+                    item[0].ticker,
+                )
+            )
+            av_sel, m_sel, prio = restantes[0]
+
+        papel = "Aprovado p/ Compra Agora" if prio == 0 else "Aguardar Preço-Teto"
+        escolhidos.append((av_sel, m_sel, papel))
+        emissores_usados.add(_chave_emissor(av_sel.ticker, cnpjs))
+        contagem_setor[av_sel.setor_besst] += 1
+        meses_cobertos.update(m_sel)
+
+    # 3) Pesos equilibrados somando 1.000000 e respeitando teto individual (<= peso_max_ativo)
+    qtd = len(escolhidos)
+    peso_base = quantize_6(min(params.peso_max_ativo, ONE / Decimal(qtd)))
+    pesos = [peso_base for _ in range(qtd)]
+    sobra = quantize_6(ONE - sum(pesos, start=ZERO))
+    if sobra > ZERO:
+        for i in range(qtd):
+            folga = params.peso_max_ativo - pesos[i]
+            if folga <= ZERO:
+                continue
+            adicao = min(sobra, folga)
+            pesos[i] = quantize_6(pesos[i] + adicao)
+            sobra = quantize_6(sobra - adicao)
+            if sobra <= ZERO:
+                break
+
+    itens = tuple(
+        ItemSugestaoCarteira(
+            ticker=av.ticker,
+            setor_besst=av.setor_besst,
+            estado=av.estado,
+            preco_atual=av.valuation.preco_atual,
+            preco_teto=av.valuation.preco_teto,
+            margem_seguranca=av.valuation.margem_seguranca,
+            meses_habituais=meses_hab,
+            peso_sugerido=peso,
+            papel=papel,
+        )
+        for (av, meses_hab, papel), peso in zip(escolhidos, pesos, strict=True)
+        if av.valuation is not None
+    )
+    cobertos_tuple = tuple(sorted(meses_cobertos))
+    descobertos_tuple = tuple(m for m in range(1, 13) if m not in meses_cobertos)
+    tem_ancora = any(len(it.meses_habituais) == 12 for it in itens)
+    peso_reserva_selic = quantize_6(
+        max(ZERO, ONE - sum((it.peso_sugerido for it in itens), start=ZERO))
+    )
+    return SugestaoCarteira12Meses(
+        itens=itens,
+        meses_cobertos=cobertos_tuple,
+        meses_descobertos=descobertos_tuple,
+        tem_ancora_mensal=tem_ancora,
+        peso_reserva_selic=peso_reserva_selic,
     )

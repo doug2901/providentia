@@ -75,7 +75,8 @@ class NivelAlerta(StrEnum):
 class ParametrosGlobais:
     aliquota_ir_jcp: Decimal = Decimal("0.175000")
     yield_piso_barsi: Decimal = Decimal("0.060000")
-    spread_risco_equity: Decimal = Decimal("0.020000")
+    spread_risco_equity: Decimal = Decimal("0.010000")
+    yield_alvo_maximo: Decimal = Decimal("0.080000")
     adtv_minimo: Decimal = Decimal("5000000.000000")
     tag_along_minimo: Decimal = Decimal("0.800000")
     dias_max_auditoria: int = 100
@@ -157,6 +158,7 @@ class AtivoDados:
     tag_along: Decimal
     peso_alvo: Decimal
     subsegmento: str | None = None
+    eh_estatal: bool = False
     em_carteira: bool = False
     tese_ativa: bool = True
     data_ultima_auditoria_manual: date | None = None
@@ -268,3 +270,25 @@ class PlanoAporte:
     meses_descobertos: tuple[int, ...]
     scores: tuple[CandidatoScore, ...]
     motivo: str
+
+
+@dataclass(frozen=True, slots=True)
+class ItemSugestaoCarteira:
+    ticker: str
+    setor_besst: SetorBESST
+    estado: EstadoAtivo
+    preco_atual: Decimal
+    preco_teto: Decimal
+    margem_seguranca: Decimal
+    meses_habituais: tuple[int, ...]
+    peso_sugerido: Decimal
+    papel: str
+
+
+@dataclass(frozen=True, slots=True)
+class SugestaoCarteira12Meses:
+    itens: tuple[ItemSugestaoCarteira, ...]
+    meses_cobertos: tuple[int, ...]
+    meses_descobertos: tuple[int, ...]
+    tem_ancora_mensal: bool
+    peso_reserva_selic: Decimal = Decimal("0.000000")

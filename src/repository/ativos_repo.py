@@ -35,6 +35,7 @@ class AtivoRecord:
     tipo_acao: TipoAcao
     tag_along: Decimal
     peso_alvo: Decimal
+    eh_estatal: bool
     ativo_monitorado: bool
     tese_ativa: bool
     data_ultima_auditoria_manual: date | None
@@ -76,6 +77,7 @@ def _row_to_ativo(row: dict[str, Any]) -> AtivoRecord:
         tipo_acao=TipoAcao(row["tipo_acao"]),
         tag_along=row["tag_along"],
         peso_alvo=row["peso_alvo"],
+        eh_estatal=bool(row.get("eh_estatal", False)),
         ativo_monitorado=row["ativo_monitorado"],
         tese_ativa=row["tese_ativa"],
         data_ultima_auditoria_manual=row["data_ultima_auditoria_manual"],
@@ -85,17 +87,28 @@ def _row_to_ativo(row: dict[str, Any]) -> AtivoRecord:
     )
 
 
-def listar_ativos(apenas_monitorados: bool = True) -> list[AtivoRecord]:
+def listar_ativos(
+    apenas_monitorados: bool = True,
+    *,
+    incluir_estatais: bool = True,
+) -> list[AtivoRecord]:
     sql = """
         SELECT id, ticker, cnpj, nome, setor_besst, subsegmento, tipo_acao,
-               tag_along, peso_alvo, ativo_monitorado, tese_ativa,
+               tag_along, peso_alvo, eh_estatal, ativo_monitorado, tese_ativa,
                data_ultima_auditoria_manual, notas_auditoria, criado_em, atualizado_em
         FROM ativo
         WHERE (%(apenas_monitorados)s = FALSE OR ativo_monitorado = TRUE)
-        ORDER BY setor_besst, ticker
+          AND (%(incluir_estatais)s = TRUE OR eh_estatal = FALSE)
+        ORDER BY eh_estatal, setor_besst, ticker
     """
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(sql, {"apenas_monitorados": apenas_monitorados})
+        cur.execute(
+            sql,
+            {
+                "apenas_monitorados": apenas_monitorados,
+                "incluir_estatais": incluir_estatais,
+            },
+        )
         rows = cur.fetchall()
     return [_row_to_ativo(row) for row in rows]
 
@@ -103,7 +116,7 @@ def listar_ativos(apenas_monitorados: bool = True) -> list[AtivoRecord]:
 def obter_ativo_por_ticker(ticker: str) -> AtivoRecord | None:
     sql = """
         SELECT id, ticker, cnpj, nome, setor_besst, subsegmento, tipo_acao,
-               tag_along, peso_alvo, ativo_monitorado, tese_ativa,
+               tag_along, peso_alvo, eh_estatal, ativo_monitorado, tese_ativa,
                data_ultima_auditoria_manual, notas_auditoria, criado_em, atualizado_em
         FROM ativo
         WHERE ticker = UPPER(BTRIM(%(ticker)s))
@@ -123,19 +136,20 @@ def criar_ativo(
     peso_alvo: Decimal = Decimal("0"),
     cnpj: str | None = None,
     subsegmento: str | None = None,
+    eh_estatal: bool = False,
     ativo_monitorado: bool = True,
 ) -> AtivoRecord:
     sql = """
         INSERT INTO ativo (
             ticker, cnpj, nome, setor_besst, subsegmento, tipo_acao,
-            tag_along, peso_alvo, ativo_monitorado
+            tag_along, peso_alvo, eh_estatal, ativo_monitorado
         )
         VALUES (
             UPPER(BTRIM(%(ticker)s)), %(cnpj)s, %(nome)s, %(setor_besst)s, %(subsegmento)s,
-            %(tipo_acao)s, %(tag_along)s, %(peso_alvo)s, %(ativo_monitorado)s
+            %(tipo_acao)s, %(tag_along)s, %(peso_alvo)s, %(eh_estatal)s, %(ativo_monitorado)s
         )
         RETURNING id, ticker, cnpj, nome, setor_besst, subsegmento, tipo_acao,
-                  tag_along, peso_alvo, ativo_monitorado, tese_ativa,
+                  tag_along, peso_alvo, eh_estatal, ativo_monitorado, tese_ativa,
                   data_ultima_auditoria_manual, notas_auditoria, criado_em, atualizado_em
     """
     with get_connection() as conn, conn.cursor() as cur:
@@ -150,7 +164,62 @@ def criar_ativo(
                 "tipo_acao": tipo_acao.value,
                 "tag_along": tag_along,
                 "peso_alvo": peso_alvo,
+                "eh_estatal": eh_estatal,
                 "ativo_monitorado": ativo_monitorado,
+            },
+        )
+        row = cur.fetchone()
+        conn.commit()
+    assert row is not None
+    return _row_to_ativo(row)
+
+
+def upsert_ativo_catalogo(
+    *,
+    ticker: str,
+    cnpj: str | None,
+    nome: str,
+    setor_besst: SetorBESST,
+    subsegmento: str | None,
+    tipo_acao: TipoAcao,
+    tag_along: Decimal,
+    eh_estatal: bool,
+) -> AtivoRecord:
+    """Upsert idempotente do catálogo B3 preservando peso_alvo e auditorias do usuário."""
+    sql = """
+        INSERT INTO ativo (
+            ticker, cnpj, nome, setor_besst, subsegmento, tipo_acao,
+            tag_along, peso_alvo, eh_estatal, ativo_monitorado
+        )
+        VALUES (
+            UPPER(BTRIM(%(ticker)s)), %(cnpj)s, %(nome)s, %(setor_besst)s, %(subsegmento)s,
+            %(tipo_acao)s, %(tag_along)s, 0, %(eh_estatal)s, TRUE
+        )
+        ON CONFLICT (ticker) DO UPDATE SET
+            cnpj = COALESCE(EXCLUDED.cnpj, ativo.cnpj),
+            nome = EXCLUDED.nome,
+            setor_besst = EXCLUDED.setor_besst,
+            subsegmento = COALESCE(EXCLUDED.subsegmento, ativo.subsegmento),
+            tipo_acao = EXCLUDED.tipo_acao,
+            tag_along = EXCLUDED.tag_along,
+            eh_estatal = EXCLUDED.eh_estatal,
+            atualizado_em = now()
+        RETURNING id, ticker, cnpj, nome, setor_besst, subsegmento, tipo_acao,
+                  tag_along, peso_alvo, eh_estatal, ativo_monitorado, tese_ativa,
+                  data_ultima_auditoria_manual, notas_auditoria, criado_em, atualizado_em
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            sql,
+            {
+                "ticker": ticker,
+                "cnpj": cnpj,
+                "nome": nome,
+                "setor_besst": setor_besst.value,
+                "subsegmento": subsegmento,
+                "tipo_acao": tipo_acao.value,
+                "tag_along": tag_along,
+                "eh_estatal": eh_estatal,
             },
         )
         row = cur.fetchone()
@@ -165,6 +234,7 @@ def atualizar_ativo(
     peso_alvo: Decimal | None = None,
     subsegmento: str | None = None,
     tag_along: Decimal | None = None,
+    eh_estatal: bool | None = None,
     ativo_monitorado: bool | None = None,
     cnpj: str | None = None,
 ) -> AtivoRecord | None:
@@ -173,12 +243,13 @@ def atualizar_ativo(
         SET peso_alvo = COALESCE(%(peso_alvo)s, peso_alvo),
             subsegmento = COALESCE(%(subsegmento)s, subsegmento),
             tag_along = COALESCE(%(tag_along)s, tag_along),
+            eh_estatal = COALESCE(%(eh_estatal)s, eh_estatal),
             ativo_monitorado = COALESCE(%(ativo_monitorado)s, ativo_monitorado),
             cnpj = COALESCE(%(cnpj)s, cnpj),
             atualizado_em = now()
         WHERE ticker = UPPER(BTRIM(%(ticker)s))
         RETURNING id, ticker, cnpj, nome, setor_besst, subsegmento, tipo_acao,
-                  tag_along, peso_alvo, ativo_monitorado, tese_ativa,
+                  tag_along, peso_alvo, eh_estatal, ativo_monitorado, tese_ativa,
                   data_ultima_auditoria_manual, notas_auditoria, criado_em, atualizado_em
     """
     with get_connection() as conn, conn.cursor() as cur:
@@ -189,6 +260,7 @@ def atualizar_ativo(
                 "peso_alvo": peso_alvo,
                 "subsegmento": subsegmento,
                 "tag_along": tag_along,
+                "eh_estatal": eh_estatal,
                 "ativo_monitorado": ativo_monitorado,
                 "cnpj": cnpj,
             },
@@ -716,6 +788,7 @@ def carregar_ativo_dados(
         tag_along=ativo.tag_along,
         peso_alvo=ativo.peso_alvo,
         subsegmento=ativo.subsegmento,
+        eh_estatal=ativo.eh_estatal,
         em_carteira=em_carteira,
         tese_ativa=ativo.tese_ativa,
         data_ultima_auditoria_manual=ativo.data_ultima_auditoria_manual,

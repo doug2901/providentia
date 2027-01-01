@@ -34,11 +34,13 @@ router = APIRouter(prefix="/api/v1/ativos", tags=["Ativos & Motor"])
 @router.get("", response_model=list[AtivoRadarResponse])
 def get_ativos(
     apenas_monitorados: Annotated[bool, Query()] = True,
+    incluir_estatais: Annotated[bool, Query()] = True,
     data_referencia: Annotated[date | None, Query()] = None,
 ) -> list[AtivoRadarResponse]:
     pares = listar_radar_ativos(
         data_ref=data_referencia,
         apenas_monitorados=apenas_monitorados,
+        incluir_estatais=incluir_estatais,
     )
     return [
         AtivoRadarResponse(
@@ -50,6 +52,7 @@ def get_ativos(
             tipo_acao=ativo.tipo_acao,
             tag_along=ativo.tag_along,
             peso_alvo=ativo.peso_alvo,
+            eh_estatal=ativo.eh_estatal,
             ativo_monitorado=ativo.ativo_monitorado,
             tese_ativa=ativo.tese_ativa,
             data_ultima_auditoria_manual=ativo.data_ultima_auditoria_manual,
@@ -78,6 +81,7 @@ def post_ativo(payload: AtivoCreateRequest) -> AtivoRadarResponse:
         peso_alvo=payload.peso_alvo,
         cnpj=payload.cnpj,
         subsegmento=payload.subsegmento,
+        eh_estatal=payload.eh_estatal,
         ativo_monitorado=payload.ativo_monitorado,
     )
     resultado = avaliar_ativo_por_ticker(ativo.ticker)
@@ -92,6 +96,7 @@ def post_ativo(payload: AtivoCreateRequest) -> AtivoRadarResponse:
         tipo_acao=ativo_db.tipo_acao,
         tag_along=ativo_db.tag_along,
         peso_alvo=ativo_db.peso_alvo,
+        eh_estatal=ativo_db.eh_estatal,
         ativo_monitorado=ativo_db.ativo_monitorado,
         tese_ativa=ativo_db.tese_ativa,
         data_ultima_auditoria_manual=ativo_db.data_ultima_auditoria_manual,
@@ -112,6 +117,7 @@ def patch_ativo(ticker: str, payload: AtivoUpdateRequest) -> AtivoRadarResponse:
         peso_alvo=payload.peso_alvo,
         subsegmento=payload.subsegmento,
         tag_along=payload.tag_along,
+        eh_estatal=payload.eh_estatal,
         ativo_monitorado=payload.ativo_monitorado,
         cnpj=payload.cnpj,
     )
@@ -132,6 +138,7 @@ def patch_ativo(ticker: str, payload: AtivoUpdateRequest) -> AtivoRadarResponse:
         tipo_acao=ativo_db.tipo_acao,
         tag_along=ativo_db.tag_along,
         peso_alvo=ativo_db.peso_alvo,
+        eh_estatal=ativo_db.eh_estatal,
         ativo_monitorado=ativo_db.ativo_monitorado,
         tese_ativa=ativo_db.tese_ativa,
         data_ultima_auditoria_manual=ativo_db.data_ultima_auditoria_manual,
@@ -194,6 +201,7 @@ def get_analise_ativo(
         ticker=ativo.ticker,
         nome=ativo.nome,
         setor_besst=ativo.setor_besst,
+        eh_estatal=ativo.eh_estatal,
         estado=av.estado,
         qualidade=QualidadeResponse(
             elegivel_camada1=av.qualidade.elegivel_camada1,

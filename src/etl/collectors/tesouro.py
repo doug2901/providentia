@@ -58,7 +58,7 @@ def parse_tesouro_ntnb_csv(csv_text: str) -> tuple[date, str, Decimal] | None:
 
         taxa_anual = quantize_6(taxa_pct / Decimal("100"))
         if not validar_taxa_ntnb(taxa_anual):
-            logger.warning("Taxa NTN-B rejeitada pelo circuit breaker: %s", taxa_anual)
+            logger.debug("Taxa NTN-B fora da faixa esperada: %s", taxa_anual)
             continue
 
         titulo = f"{tipo} {vencimento.year}"

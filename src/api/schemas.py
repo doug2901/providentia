@@ -63,6 +63,7 @@ class AtivoCreateRequest(BaseModel):
     peso_alvo: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("0.200000"))
     cnpj: str | None = Field(default=None, max_length=18)
     subsegmento: str | None = Field(default=None, max_length=32)
+    eh_estatal: bool = False
     ativo_monitorado: bool = True
 
 
@@ -70,6 +71,7 @@ class AtivoUpdateRequest(BaseModel):
     peso_alvo: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("0.200000"))
     subsegmento: str | None = Field(default=None, max_length=32)
     tag_along: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("1"))
+    eh_estatal: bool | None = None
     ativo_monitorado: bool | None = None
     cnpj: str | None = Field(default=None, max_length=18)
 
@@ -89,6 +91,7 @@ class AtivoRadarResponse(BaseModel):
     tipo_acao: TipoAcao
     tag_along: DecimalStr
     peso_alvo: DecimalStr
+    eh_estatal: bool
     ativo_monitorado: bool
     tese_ativa: bool
     data_ultima_auditoria_manual: date | None
@@ -138,6 +141,7 @@ class AnaliseCompletaResponse(BaseModel):
     ticker: str
     nome: str
     setor_besst: SetorBESST
+    eh_estatal: bool
     estado: EstadoAtivo
     qualidade: QualidadeResponse
     valuation: ValuationResponse | None
@@ -304,6 +308,26 @@ class PlanoAporteResponse(BaseModel):
     motivo: str
 
 
+class ItemSugestaoCarteiraResponse(BaseModel):
+    ticker: str
+    setor_besst: SetorBESST
+    estado: EstadoAtivo
+    preco_atual: DecimalStr
+    preco_teto: DecimalStr
+    margem_seguranca: DecimalStr
+    meses_habituais: list[int]
+    peso_sugerido: DecimalStr
+    papel: str
+
+
+class SugestaoCarteira12MesesResponse(BaseModel):
+    itens: list[ItemSugestaoCarteiraResponse]
+    meses_cobertos: list[int]
+    meses_descobertos: list[int]
+    tem_ancora_mensal: bool
+    peso_reserva_selic: DecimalStr
+
+
 # --- ETL ---
 
 
@@ -311,6 +335,7 @@ class EtlExecutarRequest(BaseModel):
     job: Literal[
         "health",
         "seed_demo",
+        "sync_real",
         "ntnb",
         "mercado",
         "cvm",
@@ -318,7 +343,7 @@ class EtlExecutarRequest(BaseModel):
         "diario",
         "fundamentalista",
         "all",
-    ] = "seed_demo"
+    ] = "sync_real"
 
 
 class EtlExecutarResponse(BaseModel):

@@ -88,3 +88,24 @@ def listar_execucoes_etl(limit: int = 20) -> list[EtlExecucaoRecord]:
         )
         for row in rows
     ]
+
+
+def limpar_dados_mercado_e_carteira() -> None:
+    """Limpa todos os dados operacionais preservando apenas ``configuracao_global``."""
+    sql = """
+        TRUNCATE TABLE
+            carteira_lancamento,
+            auditoria_manual,
+            snapshot_avaliacao,
+            indicador_trimestral,
+            balanco_anual,
+            provento,
+            mercado_cotacao_diaria,
+            macro_ntnb_diaria,
+            ativo,
+            etl_execucao
+        RESTART IDENTITY CASCADE
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(sql)
+        conn.commit()

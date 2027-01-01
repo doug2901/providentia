@@ -109,9 +109,9 @@ def test_rn08_e_rn11_descarta_extraordinario_e_ano_corrente() -> None:
     assert val is not None
     assert val.dpa_base == Decimal("2.000000")
     assert val.dpa_proj == Decimal("2.000000")
-    assert val.yield_alvo == Decimal("0.080000")  # max(6%, 6% + 2%)
-    assert val.preco_teto == Decimal("25.000000")
-    assert val.margem_seguranca == Decimal("0.200000")  # (25 - 20) / 25
+    assert val.yield_alvo == Decimal("0.070000")  # max(6%, 6% + 1%)
+    assert val.preco_teto == Decimal("28.571429")
+    assert val.margem_seguranca == Decimal("0.300000")  # (28.571429 - 20) / 28.571429
 
 
 def test_rn09_corte_payout_110_por_cento_e_prejuizo() -> None:
@@ -219,8 +219,8 @@ def test_rn13_trava_lpa_12m_e_rn29_aguardar_preco() -> None:
     assert av.valuation is not None
     assert av.valuation.trava_lpa_aplicada is True
     assert av.valuation.dpa_proj == Decimal("1.100000")
-    # Preço-teto = 1.10 / 0.08 = 13.75 < preço atual 20.00 -> AGUARDAR_PRECO (não Quarentena!)
-    assert av.valuation.preco_teto == Decimal("13.750000")
+    # Preço-teto = 1.10 / 0.07 = 15.714286 < preço atual 20.00 -> AGUARDAR_PRECO (não Quarentena!)
+    assert av.valuation.preco_teto == Decimal("15.714286")
     assert av.estado == EstadoAtivo.AGUARDAR_PRECO
 
 
@@ -234,7 +234,7 @@ def test_maquina_4_estados_precedencia_quarentena_sobre_revisao() -> None:
         )
         for ano in range(2021, 2026)
     )
-    # Aprovado para aporte (P_atual=20 <= P_teto=25)
+    # Aprovado para aporte (P_atual=20 <= P_teto=28.571429)
     ativo_ok = _ativo_para_valuation(proventos, preco_atual=Decimal("20.00"))
     assert avaliar_ativo(ativo_ok, Decimal("0.06"), PARAMS, DATA_REF).estado == (
         EstadoAtivo.APROVADO_APORTE
@@ -249,3 +249,25 @@ def test_maquina_4_estados_precedencia_quarentena_sobre_revisao() -> None:
     assert avaliar_ativo(ativo_quarentena_e_vencido, Decimal("0.06"), PARAMS, DATA_REF).estado == (
         EstadoAtivo.QUARENTENA_REVISAO
     )
+
+
+def test_rn14_yield_alvo_teto_maximo_ntnb_alta() -> None:
+    proventos = tuple(
+        ProventoEvento(
+            tipo=TipoProvento.DIVIDENDO,
+            data_com=date(ano, 5, 1),
+            data_pagamento=date(ano, 5, 15),
+            valor_bruto_ajustado=Decimal("2.00"),
+        )
+        for ano in range(2021, 2026)
+    )
+    # NTN-B 7,35% + spread 1,0% = 8,35% -> limitado ao teto calibrado de 8,0%
+    val = calcular_valuation(
+        _ativo_para_valuation(proventos, preco_atual=Decimal("20.00")),
+        Decimal("0.0735"),
+        PARAMS,
+        DATA_REF,
+    )
+    assert val is not None
+    assert val.yield_alvo == Decimal("0.080000")
+    assert val.preco_teto == Decimal("25.000000")

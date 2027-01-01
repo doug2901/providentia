@@ -168,6 +168,75 @@ def test_rn16_e_rn17_bancos_sinal_verde_pvp_media_e_quarentenas() -> None:
     )
     assert avaliar_qualidade(ativo_pvp_ok, PARAMS, DATA_REF).sinal_verde_setor is True
 
+    # P/VP = 1.8975 sem média 5a, mas ROE / P/VP >= 10% (ITUB4: 20,96% / 1,8975 = 11,05%)
+    ativo_roe_pvp_ok = replace(
+        _ativo_banco_base(),
+        indicadores_trimestrais=(
+            IndicadorTrimestral(
+                ano=2026,
+                trimestre=1,
+                lpa_12m=Decimal("5.00"),
+                roe=Decimal("0.2096"),
+                indice_basileia=Decimal("0.14"),
+                p_vp=Decimal("1.8975"),
+                pdd_tendencia=TendenciaPDD.ESTAVEL,
+            ),
+        ),
+    )
+    assert avaliar_qualidade(ativo_roe_pvp_ok, PARAMS, DATA_REF).sinal_verde_setor is True
+
+    # P/VP = 1.80 sem média 5a e ROE / P/VP = 8,89% < 10% -> não passa sinal verde
+    ativo_roe_pvp_falha = replace(
+        _ativo_banco_base(),
+        indicadores_trimestrais=(
+            IndicadorTrimestral(
+                ano=2026,
+                trimestre=1,
+                lpa_12m=Decimal("5.00"),
+                roe=Decimal("0.16"),
+                indice_basileia=Decimal("0.14"),
+                p_vp=Decimal("1.80"),
+                pdd_tendencia=TendenciaPDD.ESTAVEL,
+            ),
+        ),
+    )
+    assert avaliar_qualidade(ativo_roe_pvp_falha, PARAMS, DATA_REF).sinal_verde_setor is False
+
+    # ROE = 14,2% (>= 14%) -> sinal verde; ROE = 13,5% (< 14%) -> alerta
+    ativo_roe_142 = replace(
+        _ativo_banco_base(),
+        indicadores_trimestrais=(
+            IndicadorTrimestral(
+                ano=2026,
+                trimestre=1,
+                lpa_12m=Decimal("5.00"),
+                roe=Decimal("0.142"),
+                indice_basileia=Decimal("0.14"),
+                p_vp=Decimal("1.20"),
+                pdd_tendencia=TendenciaPDD.ESTAVEL,
+            ),
+        ),
+    )
+    assert avaliar_qualidade(ativo_roe_142, PARAMS, DATA_REF).sinal_verde_setor is True
+
+    ativo_roe_135 = replace(
+        _ativo_banco_base(),
+        indicadores_trimestrais=(
+            IndicadorTrimestral(
+                ano=2026,
+                trimestre=1,
+                lpa_12m=Decimal("5.00"),
+                roe=Decimal("0.135"),
+                indice_basileia=Decimal("0.14"),
+                p_vp=Decimal("1.20"),
+                pdd_tendencia=TendenciaPDD.ESTAVEL,
+            ),
+        ),
+    )
+    res_135 = avaliar_qualidade(ativo_roe_135, PARAMS, DATA_REF)
+    assert res_135.quarentena is False
+    assert res_135.sinal_verde_setor is False
+
     # ROE < 10% por apenas 1 trimestre -> ALERTA, ainda não é Quarentena
     ativo_roe_1t = replace(
         _ativo_banco_base(),
@@ -256,16 +325,16 @@ def test_rn18_e_rn19_energia_transmissora_vs_integrada_e_quarentena() -> None:
                 ano=2026,
                 trimestre=1,
                 lpa_12m=Decimal("3.80"),
-                divida_liquida_ebitda=Decimal("3.40"),
-                margem_ebitda=Decimal("0.75"),
+                divida_liquida_ebitda=Decimal("3.65"),
+                margem_ebitda=Decimal("0.58"),
                 prazo_medio_concessao_anos=Decimal("12.0"),
             ),
         ),
     )
-    # Transmissora tolera até 3.5x
+    # Transmissora tolera até 3.8x e margem >= 55%
     assert avaliar_qualidade(transmissora, PARAMS, DATA_REF).sinal_verde_setor is True
 
-    # Integrada com 3.4x não passa no sinal verde de 3.0x
+    # Integrada com 3.65x não passa no sinal verde de 3.5x
     integrada = replace(transmissora, subsegmento=SubsegmentoEnergia.INTEGRADA)
     res_int = avaliar_qualidade(integrada, PARAMS, DATA_REF)
     assert res_int.quarentena is False
@@ -420,20 +489,67 @@ def test_rn26_trava_100_dias_e_fail_safe_dado_ausente() -> None:
     av_101 = avaliar_ativo(ativo_101d, Decimal("0.06"), PARAMS, DATA_REF)
     assert av_101.estado == EstadoAtivo.BLOQUEADO_REVISAO
 
-    # Dado setorial ausente -> Fail-Safe (BLOQUEADO_REVISAO, nunca APROVADO_APORTE)
-    ativo_sem_basileia = replace(
+    # Dado setorial obrigatório ausente (roe=None) -> Fail-Safe (BLOQUEADO_REVISAO)
+    ativo_sem_roe = replace(
         _ativo_banco_base(),
         indicadores_trimestrais=(
             IndicadorTrimestral(
                 ano=2026,
                 trimestre=1,
                 lpa_12m=Decimal("5.00"),
-                roe=Decimal("0.18"),
-                indice_basileia=None,
+                roe=None,
+                indice_basileia=Decimal("0.14"),
                 p_vp=Decimal("1.00"),
             ),
         ),
     )
-    av_ausente = avaliar_ativo(ativo_sem_basileia, Decimal("0.06"), PARAMS, DATA_REF)
+    av_ausente = avaliar_ativo(ativo_sem_roe, Decimal("0.06"), PARAMS, DATA_REF)
     assert av_ausente.qualidade.dados_ausentes is True
     assert av_ausente.estado == EstadoAtivo.BLOQUEADO_REVISAO
+
+    # Sem auditoria manual: bloqueado quando em_carteira=True, liberado p/ triagem se False
+    ativo_sem_aud_carteira = replace(
+        _ativo_banco_base(), em_carteira=True, data_ultima_auditoria_manual=None
+    )
+    assert avaliar_qualidade(ativo_sem_aud_carteira, PARAMS, DATA_REF).bloqueado_revisao is True
+
+    ativo_sem_aud_radar = replace(
+        _ativo_banco_base(), em_carteira=False, data_ultima_auditoria_manual=None
+    )
+    assert avaliar_qualidade(ativo_sem_aud_radar, PARAMS, DATA_REF).bloqueado_revisao is False
+
+
+def test_rn34_exclusao_estrita_de_empresas_estatais() -> None:
+    estatal_fora = replace(_ativo_banco_base(), em_carteira=False, eh_estatal=True)
+    res_fora = avaliar_qualidade(estatal_fora, PARAMS, DATA_REF)
+    assert res_fora.elegivel_camada1 is False
+    assert any(m.regra == "RN-34" and m.nivel == NivelAlerta.VERMELHO for m in res_fora.motivos)
+    av_fora = avaliar_ativo(estatal_fora, Decimal("0.06"), PARAMS, DATA_REF)
+    assert av_fora.estado == EstadoAtivo.BLOQUEADO_REVISAO
+
+    # Estatal já em carteira vai imediatamente para Quarentena
+    estatal_carteira = replace(estatal_fora, em_carteira=True)
+    av_cart = avaliar_ativo(estatal_carteira, Decimal("0.06"), PARAMS, DATA_REF)
+    assert av_cart.qualidade.quarentena is True
+    assert av_cart.estado == EstadoAtivo.QUARENTENA_REVISAO
+
+
+def test_indicador_nicho_ausente_nao_bloqueia_triagem_mas_alerta() -> None:
+    # Banco sem Basileia (vindo apenas do Yahoo Finance) gera ALERTA mas não DADO_AUSENTE
+    banco_yf = replace(
+        _ativo_banco_base(),
+        indicadores_trimestrais=(
+            IndicadorTrimestral(
+                ano=2026,
+                trimestre=1,
+                lpa_12m=Decimal("5.00"),
+                roe=Decimal("0.20"),
+                indice_basileia=None,
+                p_vp=Decimal("1.20"),
+            ),
+        ),
+    )
+    res = avaliar_qualidade(banco_yf, PARAMS, DATA_REF)
+    assert res.dados_ausentes is False
+    assert res.sinal_verde_setor is True
+    assert any("Basileia" in m.descricao and m.nivel == NivelAlerta.ALERTA for m in res.motivos)

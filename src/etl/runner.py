@@ -13,13 +13,17 @@ from src.etl.collectors.mercado import coletar_mercado
 from src.etl.collectors.setorial import coletar_setorial
 from src.etl.collectors.tesouro import coletar_ntnb
 from src.etl.seed_demo import executar_seed_demo
+from src.etl.universe_b3 import sincronizar_universo_b3
 from src.repository.connection import check_database_health, close_pool
+from src.repository.etl_repo import limpar_dados_mercado_e_carteira
 
 logger = logging.getLogger("providentia.etl")
 
 JOBS_DISPONIVEIS = (
     "health",
     "seed_demo",
+    "sync_real",
+    "reset_e_sync_real",
     "ntnb",
     "mercado",
     "cvm",
@@ -65,6 +69,26 @@ def executar_job_etl(job: str) -> list[ResultadoColeta]:
         ]
 
     resultados: list[ResultadoColeta] = []
+
+    if job == "reset_e_sync_real":
+        logger.info("Limpando dados anteriores (preservando configuracao_global)...")
+        limpar_dados_mercado_e_carteira()
+
+    if job in {"sync_real", "reset_e_sync_real"}:
+        total_cat = sincronizar_universo_b3()
+        resultados.append(
+            ResultadoColeta(
+                job_nome="universo_b3",
+                fonte="catalogo_b3",
+                status="SUCESSO",
+                registros_afetados=total_cat,
+            )
+        )
+        resultados.append(coletar_ntnb())
+        resultados.append(coletar_cvm())
+        resultados.append(coletar_mercado())
+        return resultados
+
     if job in {"ntnb", "diario", "all"}:
         resultados.append(coletar_ntnb())
     if job in {"mercado", "diario", "all"}:

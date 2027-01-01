@@ -302,15 +302,14 @@ def _render_aba_config_ntnb(client: ProvidentiaApiClient) -> None:
 def _render_aba_etl(client: ProvidentiaApiClient) -> None:
     st.subheader("Execução Sob Demanda")
     jobs_etl = [
-        "health",
-        "seed_demo",
+        "sync_real",
         "diario",
         "ntnb",
         "mercado",
         "cvm",
-        "setorial",
         "fundamentalista",
         "all",
+        "health",
     ]
     c_job, c_exec = st.columns([2, 1])
     job_sel = c_job.selectbox("Selecionar Job ETL", jobs_etl, key="etl_job_sel")
@@ -327,20 +326,20 @@ def _render_aba_etl(client: ProvidentiaApiClient) -> None:
         except ApiError as exc:
             st.error(f"Falha no job {job_sel}: {exc.detail}")
 
-    b1, b2, _ = st.columns([1, 1, 3])
-    if b1.button("🩺 Executar Health Check"):
+    b1, b2, _ = st.columns([1, 2, 2])
+    if b1.button("🩺 Health Check"):
         try:
             res = client.executar_etl("health")
             st.success(res["mensagem"])
         except ApiError as exc:
             st.error(f"Falha no job health: {exc.detail}")
 
-    if b2.button("🌱 Executar Seed BESST (idempotente)"):
+    if b2.button("🔄 Sincronizar Universo B3 Real (Yahoo + CVM + Tesouro)"):
         try:
-            res = client.executar_etl("seed_demo")
+            res = client.executar_etl("sync_real")
             st.success(res["mensagem"])
         except ApiError as exc:
-            st.error(f"Falha no job seed_demo: {exc.detail}")
+            st.error(f"Falha no job sync_real: {exc.detail}")
 
     st.subheader("Histórico de Execuções")
     try:

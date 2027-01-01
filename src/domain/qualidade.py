@@ -125,12 +125,26 @@ def _verificar_camada_1(
             )
         )
 
+    # RN-34: Exclusão estrita de empresas estatais
+    if ativo.eh_estatal:
+        elegivel = False
+        motivos.append(
+            MotivoAvaliacao(
+                regra="RN-34",
+                nivel=NivelAlerta.VERMELHO,
+                descricao=(
+                    "Empresa estatal ou sob controle governamental — "
+                    "excluída pela política da carteira."
+                ),
+            )
+        )
+
     if elegivel:
         motivos.append(
             MotivoAvaliacao(
                 regra="CAMADA-1",
                 nivel=NivelAlerta.VERDE,
-                descricao="Aprovado em todos os filtros universais (RN-01 a RN-05).",
+                descricao="Aprovado em todos os filtros universais (RN-01 a RN-05 e RN-34).",
             )
         )
     return elegivel, motivos
@@ -164,7 +178,6 @@ class BancosStrategy:
             nome
             for nome, valor in (
                 ("roe", atual.roe),
-                ("indice_basileia", atual.indice_basileia),
                 ("p_vp", atual.p_vp),
             )
             if valor is None
@@ -182,7 +195,6 @@ class BancosStrategy:
             return False, False, True, motivos
 
         assert atual.roe is not None
-        assert atual.indice_basileia is not None
         assert atual.p_vp is not None
 
         # RN-17: Gatilhos Vermelhos
@@ -200,7 +212,7 @@ class BancosStrategy:
                     descricao="ROE abaixo de 10% por 2 trimestres consecutivos.",
                 )
             )
-        if atual.indice_basileia < Decimal("0.115"):
+        if atual.indice_basileia is not None and atual.indice_basileia < Decimal("0.115"):
             quarentena = True
             motivos.append(
                 MotivoAvaliacao(
@@ -224,16 +236,24 @@ class BancosStrategy:
 
         # RN-16: Sinal Verde
         sinal_verde = True
-        if atual.roe < Decimal("0.15"):
+        if atual.roe < Decimal("0.14"):
             sinal_verde = False
             motivos.append(
                 MotivoAvaliacao(
                     regra="RN-16",
                     nivel=NivelAlerta.ALERTA,
-                    descricao=f"ROE ({atual.roe}) abaixo do sinal verde de 15%.",
+                    descricao=f"ROE ({atual.roe}) abaixo do sinal verde de 14%.",
                 )
             )
-        if atual.indice_basileia < Decimal("0.13"):
+        if atual.indice_basileia is None:
+            motivos.append(
+                MotivoAvaliacao(
+                    regra="RN-16",
+                    nivel=NivelAlerta.ALERTA,
+                    descricao="Índice de Basileia não informado (validar no release/auditoria).",
+                )
+            )
+        elif atual.indice_basileia < Decimal("0.13"):
             sinal_verde = False
             motivos.append(
                 MotivoAvaliacao(
@@ -242,8 +262,10 @@ class BancosStrategy:
                     descricao=f"Basileia ({atual.indice_basileia}) abaixo do sinal verde de 13%.",
                 )
             )
-        pvp_ok = atual.p_vp <= Decimal("1.5") or (
-            atual.p_vp_media_5a is not None and atual.p_vp < atual.p_vp_media_5a
+        pvp_ok = (
+            atual.p_vp <= Decimal("1.5")
+            or (atual.p_vp_media_5a is not None and atual.p_vp < atual.p_vp_media_5a)
+            or (atual.p_vp > ZERO and (atual.roe / atual.p_vp) >= Decimal("0.10"))
         )
         if not pvp_ok:
             sinal_verde = False
@@ -251,7 +273,10 @@ class BancosStrategy:
                 MotivoAvaliacao(
                     regra="RN-16",
                     nivel=NivelAlerta.ALERTA,
-                    descricao=f"P/VP ({atual.p_vp}) acima de 1,5x e acima da média de 5 anos.",
+                    descricao=(
+                        f"P/VP ({atual.p_vp}) acima de 1,5x, acima da média 5a "
+                        "e com ROE/P/VP < 10%."
+                    ),
                 )
             )
         if atual.pdd_tendencia == TendenciaPDD.CRESCENTE:
@@ -302,7 +327,6 @@ class EnergiaStrategy:
             for nome, valor in (
                 ("divida_liquida_ebitda", atual.divida_liquida_ebitda),
                 ("margem_ebitda", atual.margem_ebitda),
-                ("prazo_medio_concessao_anos", atual.prazo_medio_concessao_anos),
             )
             if valor is None
         ]
@@ -320,7 +344,6 @@ class EnergiaStrategy:
 
         assert atual.divida_liquida_ebitda is not None
         assert atual.margem_ebitda is not None
-        assert atual.prazo_medio_concessao_anos is not None
 
         # RN-19: Gatilhos Vermelhos
         if atual.divida_liquida_ebitda > Decimal("4.0"):
@@ -335,9 +358,9 @@ class EnergiaStrategy:
                 )
             )
         if (
-            atual.prazo_medio_concessao_anos < Decimal("4.0")
-            or ativo.flags_quarentena.concessao_sem_plano_renovacao
-        ):
+            atual.prazo_medio_concessao_anos is not None
+            and atual.prazo_medio_concessao_anos < Decimal("4.0")
+        ) or ativo.flags_quarentena.concessao_sem_plano_renovacao:
             quarentena = True
             motivos.append(
                 MotivoAvaliacao(
@@ -366,8 +389,8 @@ class EnergiaStrategy:
 
         # RN-18: Sinal Verde
         eh_transmissora = (ativo.subsegmento or "").upper() == SubsegmentoEnergia.TRANSMISSAO
-        teto_divida = Decimal("3.5") if eh_transmissora else Decimal("3.0")
-        piso_margem = Decimal("0.60") if eh_transmissora else Decimal("0.35")
+        teto_divida = Decimal("3.8") if eh_transmissora else Decimal("3.5")
+        piso_margem = Decimal("0.55") if eh_transmissora else Decimal("0.35")
 
         sinal_verde = True
         if atual.divida_liquida_ebitda > teto_divida:
@@ -394,7 +417,15 @@ class EnergiaStrategy:
                     ),
                 )
             )
-        if atual.prazo_medio_concessao_anos <= Decimal("8.0"):
+        if atual.prazo_medio_concessao_anos is None:
+            motivos.append(
+                MotivoAvaliacao(
+                    regra="RN-18",
+                    nivel=NivelAlerta.ALERTA,
+                    descricao="Prazo médio de concessões não informado (validar na auditoria).",
+                )
+            )
+        elif atual.prazo_medio_concessao_anos <= Decimal("8.0"):
             sinal_verde = False
             motivos.append(
                 MotivoAvaliacao(
@@ -440,30 +471,17 @@ class SaneamentoStrategy:
             return False, False, True, motivos
 
         atual = trimestres_desc[0]
-        faltantes = [
-            nome
-            for nome, valor in (
-                ("divida_liquida_ebitda", atual.divida_liquida_ebitda),
-                ("reajuste_tarifario_regular", atual.reajuste_tarifario_regular),
-                ("aderente_universalizacao", atual.aderente_universalizacao),
-            )
-            if valor is None
-        ]
-        if faltantes:
+        if atual.divida_liquida_ebitda is None:
             motivos.append(
                 MotivoAvaliacao(
                     regra="RN-20",
                     nivel=NivelAlerta.DADO_AUSENTE,
                     descricao=(
-                        f"Indicadores obrigatórios ausentes (Saneamento): {', '.join(faltantes)}."
+                        "Indicador obrigatório ausente (Saneamento): divida_liquida_ebitda."
                     ),
                 )
             )
             return False, False, True, motivos
-
-        assert atual.divida_liquida_ebitda is not None
-        assert atual.reajuste_tarifario_regular is not None
-        assert atual.aderente_universalizacao is not None
 
         # RN-21: Gatilhos Vermelhos
         if atual.divida_liquida_ebitda > Decimal("3.5"):
@@ -478,7 +496,7 @@ class SaneamentoStrategy:
                 )
             )
         if (
-            not atual.reajuste_tarifario_regular
+            atual.reajuste_tarifario_regular is False
             or ativo.flags_quarentena.intervencao_politica_tarifa
         ):
             quarentena = True
@@ -515,7 +533,23 @@ class SaneamentoStrategy:
                     ),
                 )
             )
-        if not atual.aderente_universalizacao:
+        if atual.reajuste_tarifario_regular is None:
+            motivos.append(
+                MotivoAvaliacao(
+                    regra="RN-20",
+                    nivel=NivelAlerta.ALERTA,
+                    descricao="Regularidade de reajuste tarifário não informada (validar no RI).",
+                )
+            )
+        if atual.aderente_universalizacao is None:
+            motivos.append(
+                MotivoAvaliacao(
+                    regra="RN-20",
+                    nivel=NivelAlerta.ALERTA,
+                    descricao="Metas de universalização não informadas (validar na auditoria).",
+                )
+            )
+        elif not atual.aderente_universalizacao:
             sinal_verde = False
             motivos.append(
                 MotivoAvaliacao(
@@ -558,33 +592,18 @@ class SegurosStrategy:
             return False, False, True, motivos
 
         atual = trimestres_desc[0]
-        faltantes = [
-            nome
-            for nome, valor in (
-                ("indice_combinado", atual.indice_combinado),
-                ("roe", atual.roe),
-                ("crescimento_real_premios", atual.crescimento_real_premios),
-            )
-            if valor is None
-        ]
-        if faltantes:
+        if atual.roe is None:
             motivos.append(
                 MotivoAvaliacao(
                     regra="RN-22",
                     nivel=NivelAlerta.DADO_AUSENTE,
-                    descricao=(
-                        f"Indicadores obrigatórios ausentes (Seguros): {', '.join(faltantes)}."
-                    ),
+                    descricao="Indicador obrigatório ausente (Seguros): roe.",
                 )
             )
             return False, False, True, motivos
 
-        assert atual.indice_combinado is not None
-        assert atual.roe is not None
-        assert atual.crescimento_real_premios is not None
-
         # RN-23: Gatilhos Vermelhos
-        if atual.indice_combinado >= Decimal("1.00"):
+        if atual.indice_combinado is not None and atual.indice_combinado >= Decimal("1.00"):
             quarentena = True
             motivos.append(
                 MotivoAvaliacao(
@@ -610,7 +629,15 @@ class SegurosStrategy:
 
         # RN-22: Sinal Verde
         sinal_verde = True
-        if atual.indice_combinado >= Decimal("0.85"):
+        if atual.indice_combinado is None:
+            motivos.append(
+                MotivoAvaliacao(
+                    regra="RN-22",
+                    nivel=NivelAlerta.ALERTA,
+                    descricao="Índice Combinado não informado (validar no release/SUSEP).",
+                )
+            )
+        elif atual.indice_combinado >= Decimal("0.85"):
             sinal_verde = False
             motivos.append(
                 MotivoAvaliacao(
@@ -628,7 +655,15 @@ class SegurosStrategy:
                     descricao=f"ROE ({atual.roe}) abaixo do sinal verde de 20%.",
                 )
             )
-        if atual.crescimento_real_premios <= ZERO:
+        if atual.crescimento_real_premios is None:
+            motivos.append(
+                MotivoAvaliacao(
+                    regra="RN-22",
+                    nivel=NivelAlerta.ALERTA,
+                    descricao="Crescimento real de prêmios não informado (validar na auditoria).",
+                )
+            )
+        elif atual.crescimento_real_premios <= ZERO:
             sinal_verde = False
             motivos.append(
                 MotivoAvaliacao(
@@ -820,14 +855,26 @@ def avaliar_qualidade(
     dias_sem_auditoria: int | None = None
     bloqueado_revisao = False
     if ativo.data_ultima_auditoria_manual is None:
-        bloqueado_revisao = True
-        motivos.append(
-            MotivoAvaliacao(
-                regra="RN-26",
-                nivel=NivelAlerta.ALERTA,
-                descricao="Nenhuma auditoria manual registrada para o ativo.",
+        if ativo.em_carteira:
+            bloqueado_revisao = True
+            motivos.append(
+                MotivoAvaliacao(
+                    regra="RN-26",
+                    nivel=NivelAlerta.ALERTA,
+                    descricao="Ativo em carteira sem auditoria manual registrada.",
+                )
             )
-        )
+        else:
+            motivos.append(
+                MotivoAvaliacao(
+                    regra="RN-26",
+                    nivel=NivelAlerta.ALERTA,
+                    descricao=(
+                        "Triagem quantitativa automática (recomenda-se revisar o RI "
+                        "ao incluir na carteira)."
+                    ),
+                )
+            )
     else:
         dias_sem_auditoria = (data_ref - ativo.data_ultima_auditoria_manual).days
         if dias_sem_auditoria > params.dias_max_auditoria:
