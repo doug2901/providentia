@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "providentia"
+version = "0.1.0"
+description = "Sistema de Carteira Previdenciária (Metodologia Barsi) — Motor Fundamentalista, Preço-Teto Dinâmico e Alocação Mensal"
+readme = "docs/02-sdd-arquitetura.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.7,<3",
+    "psycopg[binary,pool]>=3.2,<4",
+    "httpx>=0.28,<1",
+]
+
+[project.optional-dependencies]
+api = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.34,<1",
+]
+ui = [
+    "streamlit>=1.42,<2",
+    "pandas>=2.2,<3",
+]
+etl = [
+    "yfinance>=0.2.50,<1",
+    "beautifulsoup4>=4.12,<5",
+    "lxml>=5.3,<6",
+]
+dev = [
+    "pytest>=8.3,<9",
+    "pytest-cov>=6.0,<7",
+    "ruff>=0.9,<1",
+    "mypy>=1.14,<2",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,95 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: providentia-etl-diario
+  namespace: providentia
+spec:
+  # 22:00 UTC ≈ 19:00 BRT em dias úteis (após fechamento da B3)
+  schedule: "0 22 * * 1-5"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+          containers:
+            - name: etl
+              image: providentia-etl:latest
+              imagePullPolicy: IfNotPresent
+              args: ["--job", "diario"]
+              envFrom:
+                - configMapRef:
+                    name: providentia-config
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: providentia-secret
+                      key: DATABASE_URL
+                - name: BRAPI_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: providentia-secret
+                      key: BRAPI_TOKEN
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: providentia-etl-fundamentalista
+  namespace: providentia
+spec:
+  # Sábados às 11:00 UTC (08:00 BRT)
+  schedule: "0 11 * * 6"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+          containers:
+            - name: etl
+              image: providentia-etl:latest
+              imagePullPolicy: IfNotPresent
+              args: ["--job", "fundamentalista"]
+              envFrom:
+                - configMapRef:
+                    name: providentia-config
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: providentia-secret
+                      key: DATABASE_URL
+                - name: BRAPI_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: providentia-secret
+                      key: BRAPI_TOKEN
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi

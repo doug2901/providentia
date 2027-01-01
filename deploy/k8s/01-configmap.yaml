@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: providentia-config
+  namespace: providentia
+data:
+  POSTGRES_DB: providentia
+  POSTGRES_USER: providentia
+  API_HOST: "0.0.0.0"
+  API_PORT: "8000"
+  API_BASE_URL: "http://api:8000"
+  LOG_LEVEL: INFO
+  ETL_TIMEOUT_SECONDS: "30"
+  ETL_USER_AGENT: "Providentia/0.1 (+k8s-cronjob)"
