@@ -26,7 +26,7 @@ Nenhum ativo pode ser comprado ou mantido sem revisão se violar os critérios b
 | **RN-01: Matriz BESST** | Pertencer exclusivamente a um dos 5 setores perenes: **B**ancos, **E**nergia Elétrica, **S**aneamento, **S**eguros ou **T**elecomunicações. | Eliminar empresas cíclicas, commodities puras, varejo e setores sem previsibilidade de caixa. |
 | **RN-02: Histórico de Lucro** | Lucro líquido recorrente positivo em **pelo menos 8 dos últimos 10 anos** fechados. | Evitar empresas de recuperação (*turnaround*) ou com resultados erráticos. |
 | **RN-03: Consistência de Proventos** | Pagamento de dividendos ou JCP ininterrupto nos **últimos 5 anos** fechados. | Garantir cultura de distribuição ao acionista minoritário. |
-| **RN-04: Liquidez Mínima** | Volume médio diário negociado (ADTV 21d) $\ge \text{R\$ 5.000.000,00}$. | Garantir facilidade de entrada e eventual saída sem *spread* excessivo. |
+| **RN-04: Liquidez Mínima** | Volume médio diário negociado (ADTV 21d) ≥ **R\$ 5.000.000,00**. | Garantir facilidade de entrada e eventual saída sem *spread* excessivo. |
 | **RN-05: Governança (Tag Along)** | Preferência por ações ordinárias (ON) ou Units/PN com *Tag Along* mínimo de 80% e histórico respeitoso com minoritários. | Proteção contra fechamento de capital ou troca de controle desfavorável. |
 | **RN-34: Exclusão de Estatais** | `eh_estatal = FALSE` obrigatório. Empresas sob controle estatal direto ou indireto (ex.: `BBAS3`, `BRSR6`, `CMIG4`, `SAPR11`, `CSMG3`, `BBSE3`, `CXSE3`) são inelegíveis. | Eliminar risco político, interferência em dividendos/tarifas e alocação de capital não orientada ao acionista minoritário. |
 
@@ -37,7 +37,9 @@ Nenhum ativo pode ser comprado ou mantido sem revisão se violar os critérios b
 ### 3.1. Normalização Líquida de Proventos
 Todo evento de provento deve ser convertido para seu valor líquido efetivo no caixa do investidor antes de qualquer cálculo histórico:
 
-$$D_{liq, i} = \begin{cases} D_{bruto, i} & \text{se Tipo} = \text{Dividendo Isento} \\ D_{bruto, i} \cdot (1 - \tau_{ir}) & \text{se Tipo} = \text{JCP (Juros sobre Capital Próprio)} \end{cases}$$
+$$
+D_{liq, i} = \begin{cases} D_{bruto, i} & \text{se Tipo} = \text{Dividendo Isento} \\ D_{bruto, i} \cdot (1 - \tau_{ir}) & \text{se Tipo} = \text{JCP (Juros sobre Capital Próprio)} \end{cases}
+$$
 
 *   **RN-06:** A alíquota $\tau_{ir}$ deve ser parametrizada na tabela de configuração global do sistema (ex.: `0.175` ou conforme legislação vigente), nunca chumbada no código.
 *   **RN-07:** Todos os valores históricos de proventos por ação devem estar ajustados por eventos corporativos (desdobramentos, grupamentos e bonificações).
@@ -49,29 +51,41 @@ Para impedir que vendas de ativos, reversões de reservas ou lucros pontuais inf
 2. **RN-09 (Teto de Payout Histórico):** Para cada ano fechado $t$, se o total bruto distribuído superar $110\%$ do Lucro Líquido Recorrente do mesmo ano, o excedente é cortado.
 3. **RN-10 (Filtro Estatístico IQR):** Sobre a série anual líquida dos últimos 5 anos, aplica-se o corte interquartil (*winsorization*):
 
-$$D_{ajustado, t} = \min\left(D_{liq, t},\; Q_3 + 1.5 \cdot (Q_3 - Q_1)\right)$$
+$$
+D_{ajustado, t} = \min\left(D_{liq, t},\; Q_3 + 1.5 \cdot (Q_3 - Q_1)\right)
+$$
 
 ### 3.3. Cálculo do DPA Projetado e Preço-Teto Dinâmico
 *   **RN-11 (Janela Fechada):** O cálculo da média histórica utiliza apenas os últimos **5 anos fiscais completos** (`ano_atual - 5` até `ano_atual - 1`), evitando a distorção de anos correntes incompletos.
 *   **RN-12 (Média Ponderada Conservadora):** Atribui-se peso crescente aos anos mais recentes ($w = [1, 2, 3, 4, 5]$):
 
-$$DPA_{base} = \frac{\sum_{t=1}^{5} w_t \cdot D_{ajustado, t}}{\sum_{t=1}^{5} w_t}$$
+$$
+DPA_{base} = \frac{\sum_{t=1}^{5} w_t \cdot D_{ajustado, t}}{\sum_{t=1}^{5} w_t}
+$$
 
 *   **RN-13 (Trava de Sustentabilidade Atual):** O DPA projetado não pode ultrapassar $110\%$ do Lucro por Ação recorrente dos últimos 12 meses ($LPA_{12m}$):
 
-$$DPA_{proj} = \min\left(DPA_{base},\; LPA_{12m} \cdot 1.10\right)$$
+$$
+DPA_{proj} = \min\left(DPA_{base},\; LPA_{12m} \cdot 1.10\right)
+$$
 
 *   **RN-14 (Yield Alvo Ancorado na NTN-B com Teto Calibrado):** O retorno mínimo exigido ($Y_{alvo}$) acompanha a taxa real do Tesouro IPCA+ longo ($r_{NTNB}$) acrescida de um prêmio de risco de *equity* ($\text{Spread}_{risco} = 1,0\%$), respeitando o piso clássico de Barsi ($6\%$) e o teto máximo calibrado ($8\%$):
 
-$$Y_{alvo} = \min\left(\max\left(0.06,\; r_{NTNB} + 0.01\right),\; 0.08\right)$$
+$$
+Y_{alvo} = \min\left(\max\left(0.06,\; r_{NTNB} + 0.01\right),\; 0.08\right)
+$$
 
 Os parâmetros `yield_piso_barsi`, `spread_risco_equity` e `yield_alvo_maximo` são configuráveis na tabela `configuracao_global`.
 
 *   **RN-15 (Preço-Teto e Margem de Segurança):**
 
-$$P_{teto} = \frac{DPA_{proj}}{Y_{alvo}}$$
+$$
+P_{teto} = \frac{DPA_{proj}}{Y_{alvo}}
+$$
 
-$$\text{Margem de Segurança (MS)} = \frac{P_{teto} - P_{atual}}{P_{teto}}$$
+$$
+\text{Margem de Segurança (MS)} = \frac{P_{teto} - P_{atual}}{P_{teto}}
+$$
 
 ---
 
@@ -137,7 +151,9 @@ O valor disponível para aporte no mês ($V_{aporte}$) corresponde à soma do **
 
 Para todos os ativos com status `APROVADO_APORTE`, calcula-se o Score de Prioridade $S_i$:
 
-$$S_i = \left( 0.60 \cdot \text{MS}_{norm, i} + 0.40 \cdot \text{Gap}_{norm, i} \right) \cdot \left(1 + 0.30 \cdot \text{Cobertura}_{i}\right)$$
+$$
+S_i = \left( 0.60 \cdot \text{MS}_{norm, i} + 0.40 \cdot \text{Gap}_{norm, i} \right) \cdot \left(1 + 0.30 \cdot \text{Cobertura}_{i}\right)
+$$
 
 Onde:
 *   $\text{MS}_{norm, i} = \min\left(\max\left(\frac{\text{MS}_i}{0.30},\; 0\right),\; 1\right)$ (Margem de Segurança normalizada até teto de 30%).

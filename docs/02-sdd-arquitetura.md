@@ -365,7 +365,7 @@ Pipeline determinístico para um ativo na data de referência `data_ref`:
    - Identifica o conjunto $M_{desc}$ de meses descobertos na carteira atual: meses em que a projeção mensal de dividendos da carteira atual é menor que `piso_mensal_dividendos` (ou meses sem nenhum ativo pagador habitual quando `piso_mensal_dividendos == 0`).
    - Se $|M_{desc}| = 0$, então $\text{Cobertura}_i = 0$; caso contrário, $\text{Cobertura}_i = \frac{|M_{hab, i} \cap M_{desc}|}{|M_{desc}|}$.
 4. **Score $S_i$ e Limites de Concentração (`RN-27`, `RN-33`):**
-   - Calcula $\text{PesoAtualPosAporte}_i = \frac{\text{ValorPosicao}_i}{\text{PatrimonioAcoes} + V_{aporte}}$, $\text{MS}_{norm, i}$, $\text{Gap}_{norm, i}$ e o Score $S_i$ conforme Seção 6.2 de [01-regras-negocio.md](file:///home/hodor/Providentia/docs/01-regras-negocio.md).
+   - Calcula $\text{PesoAtualPosAporte}_i = \frac{\text{ValorPosicao}_i}{\text{PatrimonioAcoes} + V_{aporte}}$, $\text{MS}_{norm, i}$, $\text{Gap}_{norm, i}$ e o Score $S_i$ conforme Seção 6.2 de [01-regras-negocio.md](01-regras-negocio.md).
    - Seleciona os top `max_ativos_aporte_mes` (padrão `2`) ativos com maior $S_i$ que possuam folga abaixo dos tetos `peso_max_ativo` (20%) e `peso_max_setor` (35%).
    - Distribui $V_{aporte}$ proporcionalmente a $S_i$, aplicando o teto máximo permitido em reais por ativo (`cap_ativo`) e por setor (`cap_setor`), e arredondando para baixo em número inteiro de ações (`floor(valor_alocado / preco_atual)`).
    - Qualquer saldo residual (troco de lote unitário ou excedente bloqueado pelos tetos de 20%/35%) é direcionado ao `TESOURO_SELIC` (Caixa de Oportunidade).
