@@ -5,8 +5,8 @@
 | **Projeto** | Providentia (Análise Previdenciária — Metodologia Barsi) |
 | **Status** | Aprovado (v1.1 — Especificação Completa para Implementação) |
 | **Autor** | Douglas Noronha |
-| **Referência de Domínio** | `docs/01-regras-negocio.md` (`RN-01` a `RN-35`) |
-| **ADRs Relacionadas** | `ADR-001` (Flyway), `ADR-002` (`psycopg` v3), `ADR-003` (Docker Compose + K8s / FastAPI + Streamlit) |
+| **Referência de Domínio** | [docs/01-regras-negocio.md](01-regras-negocio.md) (`RN-01` a `RN-35`) |
+| **ADRs Relacionadas** | [ADR-001](adr/001-flyway-vs-alembic.md) (Flyway), [ADR-002](adr/002-psycopg-v3-vs-orm.md) (`psycopg` v3), [ADR-003](adr/003-docker-compose-k8s-fastapi-streamlit.md) (Docker Compose + K8s / FastAPI + Streamlit) |
 
 ---
 
@@ -342,28 +342,28 @@ Implementa um `Protocol` `AvaliadorSetorial` com 5 estratégias (`BancosStrategy
 ### 5.2. Estágio 2 — Valuation e Preço-Teto Dinâmico (`valuation.py`)
 
 Pipeline determinístico para um ativo na data de referência `data_ref`:
-1. **Janela fechada (`RN-11`):** define os 5 anos fiscais completos $A = [\text{ano\_ref}-5, \dots, \text{ano\_ref}-1]$.
+1. **Janela fechada (`RN-11`):** define os 5 anos fiscais completos $A = [t_{ref} - 5, \dots, t_{ref} - 1]$ (onde $t_{ref}$ é o ano de `data_ref`).
 2. **Filtro de extraordinários (`RN-08`):** descarta registros de `provento` com `eh_extraordinario = TRUE`.
-3. **Normalização líquida (`RN-06`, `RN-07`):**
-   - Dividendo: $D_{liq, i} = \text{valor\_bruto\_ajustado}_i$
-   - JCP: $D_{liq, i} = \text{valor\_bruto\_ajustado}_i \cdot (1 - \tau_{ir})$
+3. **Normalização líquida (`RN-06`, `RN-07`):** a partir de $D_{bruto, i}$ (`valor_bruto_ajustado`):
+   - Dividendo: $D_{liq, i} = D_{bruto, i}$
+   - JCP: $D_{liq, i} = D_{bruto, i} \cdot (1 - \tau_{ir})$
 4. **Teto de payout anual (`RN-09`):** para cada ano $t \in A$, se `proventos_brutos_recorrentes_t > 1.10 * lpa_recorrente_t` (ou equivalente total sobre lucro líquido recorrente):
    - Se $LPA_t \le 0$, o provento ajustado do ano $t$ é zerado (`0`).
    - Caso contrário, aplica-se fator proporcional $\alpha_t = \frac{1.10 \cdot LPA_t}{D_{bruto, t}}$ sobre $D_{liq, t}$.
 5. **Filtro IQR (`RN-10`):** sobre o vetor ordenado de 5 valores anuais $[d_1 \le d_2 \le d_3 \le d_4 \le d_5]$, calcula $Q_1$ e $Q_3$ por interpolação linear determinística (equivalente ao método inclusivo padrão de percentis 25% e 75%: para $n=5$, $Q_1 = d_2$ e $Q_3 = d_4$), define $L_{sup} = Q_3 + 1.5 \cdot (Q_3 - Q_1)$ e aplica $D_{ajustado, t} = \min(D_{liq, t}, L_{sup})$.
 6. **Média ponderada (`RN-12`):** pesos $w = [1, 2, 3, 4, 5]$ do ano mais antigo ao mais recente ($\sum w = 15$).
-7. **Trava de sustentabilidade (`RN-13`):** $DPA_{proj} = \max\left(0,\; \min(DPA_{base},\; 1.10 \cdot LPA_{12m})\right)$.
+7. **Trava de sustentabilidade (`RN-13`):** $DPA_{proj} = \max\left(0, \min(DPA_{base}, 1.10 \cdot LPA_{12m})\right)$.
 8. **Yield Alvo e Preço-Teto (`RN-14`, `RN-15`):**
-   - $Y_{alvo} = \min\left(\max(\text{yield\_piso\_barsi},\; r_{NTNB} + \text{spread\_risco\_equity}),\; \text{yield\_alvo\_maximo}\right)$
+   - $Y_{alvo} = \min\left(\max(Y_{piso}, r_{NTNB} + S_{risco}), Y_{max}\right)$ (`yield_piso_barsi`, `spread_risco_equity`, `yield_alvo_maximo`)
    - $P_{teto} = \frac{DPA_{proj}}{Y_{alvo}}$ e $\text{MS} = \frac{P_{teto} - P_{atual}}{P_{teto}}$ (se $P_{teto} = 0$, $\text{MS} = -1$).
 
 ### 5.3. Estágio 3 — Calendário 12 Meses e Alocador Mensal (`alocador.py`)
 
 1. **Regra do Caixa de Oportunidade (`RN-28`):** se nenhum ativo estiver em `APROVADO_APORTE`, retorna recomendação integral para `TESOURO_SELIC` no valor de $V_{aporte}$.
-2. **Calendário Habitual (`RN-30`, `RN-31`):** considerando os últimos 3 anos fiscais completos, um mês $m \in \{1..12\}$ é habitual para o ativo $i$ se houver crédito (`data_pagamento`) naquele mês em pelo menos 2 desses 3 anos.
+2. **Calendário Habitual (`RN-30`, `RN-31`):** considerando os últimos 3 anos fiscais completos, um mês $m \in \lbrace 1..12 \rbrace$ é habitual para o ativo $i$ se houver crédito (`data_pagamento`) naquele mês em pelo menos 2 desses 3 anos.
 3. **Cálculo de `Cobertura_i`:**
    - Identifica o conjunto $M_{desc}$ de meses descobertos na carteira atual: meses em que a projeção mensal de dividendos da carteira atual é menor que `piso_mensal_dividendos` (ou meses sem nenhum ativo pagador habitual quando `piso_mensal_dividendos == 0`).
-   - Se $|M_{desc}| = 0$, então $\text{Cobertura}_i = 0$; caso contrário, $\text{Cobertura}_i = \frac{|M_{hab, i} \cap M_{desc}|}{|M_{desc}|}$.
+   - Se $\lvert M_{desc} \rvert = 0$, então $\text{Cobertura}_i = 0$; caso contrário, $\text{Cobertura}_i = \frac{\lvert M_{hab, i} \cap M_{desc} \rvert}{\lvert M_{desc} \rvert}$.
 4. **Score $S_i$ e Limites de Concentração (`RN-27`, `RN-33`):**
    - Calcula $\text{PesoAtualPosAporte}_i = \frac{\text{ValorPosicao}_i}{\text{PatrimonioAcoes} + V_{aporte}}$, $\text{MS}_{norm, i}$, $\text{Gap}_{norm, i}$ e o Score $S_i$ conforme Seção 6.2 de [01-regras-negocio.md](01-regras-negocio.md).
    - Seleciona os top `max_ativos_aporte_mes` (padrão `2`) ativos com maior $S_i$ que possuam folga abaixo dos tetos `peso_max_ativo` (20%) e `peso_max_setor` (35%).

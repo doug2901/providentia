@@ -27,7 +27,7 @@ Nenhuma instalação local de Python, PostgreSQL ou Flyway é necessária.
    cp .env.example .env
    ```
 
-2. Suba todos os serviços (PostgreSQL 16, migrations Flyway `V1` e `V2`, FastAPI e Streamlit):
+2. Suba todos os serviços (PostgreSQL 16, migrations Flyway `V1` a `V4`, FastAPI e Streamlit):
 
    ```bash
    docker compose up -d --build

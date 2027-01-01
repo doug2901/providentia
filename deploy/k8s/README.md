@@ -1,6 +1,6 @@
 # Deploy Kubernetes (KinD) — Providentia
 
-Os manifestos deste diretório implementam a topologia cloud-native descrita em `docs/02-sdd-arquitetura.md` e `docs/adr/003-docker-compose-k8s-fastapi-streamlit.md`.
+Os manifestos deste diretório implementam a topologia cloud-native descrita em [docs/02-sdd-arquitetura.md](../../docs/02-sdd-arquitetura.md) e [ADR-003](../../docs/adr/003-docker-compose-k8s-fastapi-streamlit.md).
 
 ## 1. Build e carregamento das imagens locais no KinD
 
